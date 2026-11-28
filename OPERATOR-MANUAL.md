@@ -250,6 +250,31 @@ mode-0700 directory. The receipt contains input hashes, the operator bindings
 and per-target evidence references and outcomes. Repeating the same inputs
 reuses the same `receipt-<digest>.json` artifact. Keep the receipt private.
 
+#### Reproduce a saved posting receipt
+
+Use the same stage, snapshot, trusted origin and course arguments as the
+verification command above. Add `--audit-receipt "$SAVED_RECEIPT"`, pointing
+to the selected `receipt-<digest>.json` in its private directory. Audit requires POSIX
+file handling and accepts a read-only receipt directory. Choose one receipt option per run.
+
+The audit checks the receipt's canonical content digest against its filename,
+then compares it with a receipt regenerated from the supplied bindings and
+saved packets. The comparison covers the bytes of each consumed evidence file.
+Even a whitespace change in an input produces a different receipt.
+
+| Audit exit | Result |
+| --- | --- |
+| 0 | `RECEIPT_MATCH`. The named receipt reproduced. The separate `posting` object holds the fresh aggregate result, which can include pending or held targets or an empty stage. |
+| 1 | `RECEIPT_MISMATCH`. The receipt's content digest matched its filename, but replay produced a different receipt. `posting` describes the supplied packets. |
+| 2 | `INVALID_INPUT`. Check the arguments, required evidence and receipt format, filename and readability. The receipt and its immediate directory must be real filesystem entries. |
+
+A required evidence file may already have been unavailable when a held result
+was saved. Auditing that receipt while the file is still unavailable exits 2.
+
+A match establishes reproducibility of the saved observation. Its provenance
+depends on the operator's trusted copy. Current Canvas state requires a later
+observation.
+
 ### Individual Canvas scores and feedback
 
 Use the configured `canvas-writer` connection. Resolve the course, assignment,

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -16,6 +17,7 @@ from typing import Any, Never
 from urllib.parse import urlsplit
 
 from .client import GradebookError
+from .model import digest
 from .store import Store
 
 Row = dict[str, Any]
@@ -45,6 +47,7 @@ class Evidence:
 
     root: Path
     hashes: dict[str, str] = field(default_factory=dict)
+    unavailable: bool = False
 
     def read(self, name: str) -> Any:
         path = self.root / name
@@ -64,9 +67,11 @@ class Evidence:
                 parse_float=Decimal,
                 parse_constant=_reject_constant,
             )
-        except InvalidPacket:
-            raise
-        except (OSError, ValueError, InvalidOperation, RecursionError):
+        except (OSError, ValueError, InvalidOperation, RecursionError) as exc:
+            if name not in self.hashes:
+                self.unavailable = True
+            if isinstance(exc, InvalidPacket):
+                raise
             raise InvalidPacket("Unreadable evidence file.") from None
 
     def record(self, name: str) -> Row:
@@ -501,7 +506,12 @@ def _read_course(
 
 
 def _reconcile(
-    stage_dir: Path, snapshot_dir: Path, origin: str, courses: dict[str, str]
+    stage_dir: Path,
+    snapshot_dir: Path,
+    origin: str,
+    courses: dict[str, str],
+    *,
+    require_all_files: bool = False,
 ) -> tuple[Row, Row]:
     """Read completed local packets. The second return value is private receipt data."""
     stage, source = Evidence(stage_dir), Evidence(snapshot_dir)
@@ -518,6 +528,8 @@ def _reconcile(
                     snapshot, course, courses[course], batch, origin, staged_at
                 )
             )
+    if require_all_files and source.unavailable:
+        raise InvalidPacket("Required snapshot evidence is unavailable for audit.")
     counts = Counter(outcomes.values())
     verified = counts[POSTED]
     status = (
@@ -553,6 +565,46 @@ def _reconcile(
     return summary, private
 
 
+def _audit_receipt(path: Path, replay: Row) -> bool:
+    """Verify the Store identity and compare the entire regenerated receipt."""
+    name = re.fullmatch(r"receipt-([0-9a-f]{64})\.json", path.name)
+    if name is None:
+        raise InvalidPacket("Invalid receipt filename.")
+    if not all(
+        hasattr(os, flag) for flag in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK")
+    ):
+        raise InvalidPacket("Safe local receipt reading is unavailable.")
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+
+        def open_receipt(filename: str, flags: int) -> int:
+            return os.open(
+                filename, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+            )
+
+        with open(path.name, "rb", opener=open_receipt) as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise InvalidPacket("A regular receipt file is required.")
+            saved = json.load(
+                stream,
+                object_pairs_hook=_unique_fields,
+                parse_constant=_reject_constant,
+            )
+    finally:
+        os.close(directory)
+    if (
+        not isinstance(saved, dict)
+        or saved.keys() != replay.keys()
+        or any(type(saved[k]) is not type(v) for k, v in replay.items())
+        or saved["scope"] != replay["scope"]
+        or saved["schema_version"] != replay["schema_version"]
+    ):
+        raise InvalidPacket("Unsupported posting receipt format.")
+    if digest(saved) != name[1]:
+        raise InvalidPacket("Receipt content and filename disagree.")
+    return digest(replay) == name[1]
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> Never:
         # argparse's default diagnostic echoes invalid (potentially private) arguments.
@@ -578,16 +630,31 @@ def main(argv: list[str] | None = None) -> int:
         metavar="LABEL=ID",
         help="Trusted course binding (repeatable)",
     )
-    parser.add_argument(
+    receipts = parser.add_mutually_exclusive_group()
+    receipts.add_argument(
         "--out",
         type=Path,
         help="Existing owner-only directory for an immutable private receipt",
     )
+    receipts.add_argument(
+        "--audit-receipt",
+        type=Path,
+        help="Compare a saved private receipt with a read-only replay",
+    )
     try:
         args = parser.parse_args(argv)
         summary, private = _reconcile(
-            args.stage, args.snapshot, _origin(args.origin), _courses(args.course)
+            args.stage,
+            args.snapshot,
+            _origin(args.origin),
+            _courses(args.course),
+            require_all_files=args.audit_receipt is not None,
         )
+        if args.audit_receipt is not None:
+            matched = _audit_receipt(args.audit_receipt, private)
+            status = "RECEIPT_MATCH" if matched else "RECEIPT_MISMATCH"
+            print(json.dumps({"status": status, "posting": summary}, sort_keys=True))
+            return 0 if matched else 1
         if args.out is not None:
             out = args.out
             if (

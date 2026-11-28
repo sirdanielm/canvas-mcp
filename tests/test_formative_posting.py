@@ -162,6 +162,7 @@ def run(root: Path, *args: str) -> tuple[int, Row]:
         capture_output=True,
         text=True,
         check=False,
+        timeout=30,
     )
     assert result.stderr == ""
     for secret in (
@@ -580,3 +581,189 @@ def test_receipt_directory_permissions_are_preserved(packet: Path, mode: int) ->
         assert list(out.iterdir()) == []
     finally:
         out.chmod(0o700)
+
+
+@pytest.fixture
+def receipt_dir(tmp_path: Path) -> Path:
+    if not hasattr(os, "geteuid"):
+        pytest.skip("Private receipt creation requires POSIX ownership")
+    directory = tmp_path / "receipts"
+    directory.mkdir(mode=0o700)
+    return directory
+
+
+def save_receipt(root: Path, out: Path) -> tuple[Path, Row]:
+    code, posting = run(root, "--out", str(out))
+    assert code in (0, 1)
+    [receipt] = out.glob("receipt-*.json")
+    return receipt, posting
+
+
+@pytest.mark.parametrize("archive", [False, True])
+@pytest.mark.parametrize("outcome", ["VERIFIED_POSTED", "RECONCILE", "NO_TARGETS"])
+def test_audit_matches_saved_outcome(
+    tmp_path: Path, receipt_dir: Path, archive: bool, outcome: str
+) -> None:
+    targets = [] if outcome == "NO_TARGETS" else [target()]
+    if outcome == "RECONCILE":
+        targets.append(target(950008, 960009))
+    stage(tmp_path, targets)
+    snapshot(tmp_path, targets, archive=archive)
+    if outcome == "NO_TARGETS" and not archive:
+        put(
+            tmp_path / "snapshot/get-receipt.safe.json",
+            {"at": FINISHED, "courses": 0, "scope_courses": []},
+        )
+    if outcome == "RECONCILE":
+        name = (
+            f"lab/submissions/{ASSIGNMENT}.private.json"
+            if archive
+            else f"lab-{ASSIGNMENT}.private.json"
+        )
+        put(
+            tmp_path / "snapshot" / name,
+            [submission(targets[0]), {**submission(targets[1]), "posted_at": None}],
+        )
+    path, posting = save_receipt(tmp_path, receipt_dir)
+    assert posting["status"] == outcome
+    for _ in range(2):
+        assert run(tmp_path, "--audit-receipt", str(path)) == (
+            0,
+            {"status": "RECEIPT_MATCH", "posting": posting},
+        )
+
+
+@pytest.mark.parametrize(
+    "name", ["stage/plan.private.json", "snapshot/lab-roster.private.json"]
+)
+def test_audit_detects_byte_change_with_same_result(
+    packet: Path, receipt_dir: Path, name: str
+) -> None:
+    path, posting = save_receipt(packet, receipt_dir)
+    evidence = packet / name
+    evidence.write_bytes(evidence.read_bytes() + b"\n")
+    assert run(packet, "--audit-receipt", str(path)) == (
+        1,
+        {"status": "RECEIPT_MISMATCH", "posting": posting},
+    )
+
+
+def test_audit_checks_receipt_identity_and_trusted_bindings(
+    packet: Path, receipt_dir: Path
+) -> None:
+    path, _ = save_receipt(packet, receipt_dir)
+    assert (
+        run(
+            packet,
+            "--audit-receipt",
+            str(path),
+            "--origin",
+            "https://other.example.invalid",
+        )[0]
+        != 0
+    )
+    assert run(packet, "--audit-receipt", str(path), "--course", "other=730099")[0] != 0
+    raw = path.read_bytes()
+    path.write_bytes(
+        raw.replace(b'"schema_version": 1', b'"schema_version": 1, "schema_version": 1')
+    )
+    assert run(packet, "--audit-receipt", str(path))[0] == 2
+    path.write_bytes(raw.replace(b'"schema_version": 1', b'"schema_version": true'))
+    assert run(packet, "--audit-receipt", str(path))[0] == 2
+    path.write_bytes(raw)
+    path = path.rename(receipt_dir / ("receipt-" + "0" * 64 + ".json"))
+    assert run(packet, "--audit-receipt", str(path))[0] == 2
+    path.unlink()
+    assert run(packet, "--audit-receipt", str(path))[0] == 2
+
+
+def test_audit_and_output_are_exclusive_and_readonly(
+    packet: Path, receipt_dir: Path
+) -> None:
+    path, posting = save_receipt(packet, receipt_dir)
+    second = packet / "second"
+    second.mkdir(mode=0o700)
+    assert run(packet, "--out", str(second), "--audit-receipt", str(path))[0] == 2
+    assert not list(second.iterdir())
+    path.chmod(0o400)
+    receipt_dir.chmod(0o500)
+
+    def state() -> dict[Path, tuple[int, int, bytes | None]]:
+        return {
+            p: (
+                p.stat().st_mode,
+                p.stat().st_mtime_ns,
+                p.read_bytes() if p.is_file() else None,
+            )
+            for p in packet.rglob("*")
+        }
+
+    try:
+        before = state()
+        assert run(packet, "--audit-receipt", str(path)) == (
+            0,
+            {"status": "RECEIPT_MATCH", "posting": posting},
+        )
+        assert state() == before
+        evidence = packet / "stage/plan.private.json"
+        evidence.write_bytes(evidence.read_bytes() + b"\n")
+        changed = state()
+        assert run(packet, "--audit-receipt", str(path))[0] == 1
+        assert state() == changed
+    finally:
+        receipt_dir.chmod(0o700)
+
+
+def test_audit_rejects_missing_evidence_even_if_original_was_held(
+    packet: Path, receipt_dir: Path
+) -> None:
+    (packet / "snapshot/lab-assignments.private.json").unlink()
+    path, posting = save_receipt(packet, receipt_dir)
+    assert posting["status"] == "RECONCILE"
+    assert run(packet, "--audit-receipt", str(path))[0] == 2
+
+
+def test_audit_accepts_only_regular_receipt_files(
+    packet: Path, receipt_dir: Path
+) -> None:
+    path, _ = save_receipt(packet, receipt_dir)
+    alias = packet / "alias"
+    alias.symlink_to(receipt_dir, target_is_directory=True)
+    assert run(packet, "--audit-receipt", str(alias / path.name))[0] == 2
+    other = path.rename(receipt_dir / "original")
+    path.symlink_to(other)
+    assert run(packet, "--audit-receipt", str(path))[0] == 2
+    path.unlink()
+    path.mkdir()
+    assert run(packet, "--audit-receipt", str(path))[0] == 2
+    path.rmdir()
+    os.mkfifo(path, 0o600)
+    assert run(packet, "--audit-receipt", str(path))[0] == 2
+
+
+def test_audit_compares_the_entire_receipt_and_uses_only_operator_inputs(
+    packet: Path, receipt_dir: Path
+) -> None:
+    from canvas_mcp.gradebook.model import digest
+
+    path, posting = save_receipt(packet, receipt_dir)
+    saved = json.loads(path.read_bytes())
+    saved["stage_files_sha256"]["fictional-unused.private.json"] = "f" * 64
+    put(path, saved)
+    assert run(packet, "--audit-receipt", str(path))[0] == 2
+    renamed = path.rename(receipt_dir / f"receipt-{digest(saved)}.json")
+    assert run(packet, "--audit-receipt", str(renamed)) == (
+        1,
+        {"status": "RECEIPT_MISMATCH", "posting": posting},
+    )
+
+
+def test_audit_matches_a_pending_only_receipt(packet: Path, receipt_dir: Path) -> None:
+    sub = {**submission(target()), "score": None, "entered_score": None}
+    put(packet / "snapshot" / f"lab-{ASSIGNMENT}.private.json", [sub])
+    path, posting = save_receipt(packet, receipt_dir)
+    assert posting["state_counts"] == {"PENDING_ORIGINAL_GRADE": 1}
+    assert run(packet, "--audit-receipt", str(path)) == (
+        0,
+        {"status": "RECEIPT_MATCH", "posting": posting},
+    )
