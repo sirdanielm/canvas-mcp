@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep the course grade calculation available when Canvas returns null for a
+  grade flag. A null `excused`, `missing`, `late`, `published` or
+  `omit_from_final_grade` uses the existing behavior for an absent field.
+  Non-boolean values such as the string `"false"` still fail validation.
+  [Upstream fix](https://github.com/vishalsachdev/canvas-mcp/pull/611).
+
 - Handle nullable assignment submission types in student status without losing
   neighboring results. Excused work is excluded from the missing bucket even
   when Canvas retains a missing flag; non-excused manual missing overrides and
