@@ -4,11 +4,11 @@ Checked against the integration candidate's workflow files on 2026-10-26.
 Workflow definitions describe triggers and effects; they do not prove that a fork has the secrets, publication rights or deployment targets
 needed to complete a run.
 
-The October 8 check reported the fork's `main` as protected; its October 1
-unprotected status is historical. Reviewed PRs and green applicable CI remain
-the project workflow policy. Inspect the exact active rules before claiming enforced checks;
-an upstream ruleset is not evidence of the fork's rules. See
-[development guidance](../../CLAUDE.md).
+The December 1, 2026 readback of the fork's `main` rules found a required
+pull request, resolved review threads, and six required checks on an
+up-to-date base. The active check list is available from
+`gh api repos/sirdanielm/canvas-mcp/rules/branches/main`. Project review and
+applicable CI follow the [development guidance](../../CLAUDE.md).
 
 ## Validation
 
