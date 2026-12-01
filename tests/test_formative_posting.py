@@ -240,6 +240,7 @@ def packet(tmp_path: Path) -> Path:
         ({"posted_at": "2025-02-02T10:00:01Z"}, "HOLD_POSTING_TIME"),
         ({"posted_at": "invalid"}, "HOLD_POSTING_TIME"),
         ({"score": "NaN"}, "HOLD_INCOMPLETE_READBACK"),
+        ({"score": "invalid"}, "HOLD_INCOMPLETE_READBACK"),
         ({"entered_score": True}, "HOLD_INCOMPLETE_READBACK"),
     ],
 )
@@ -483,6 +484,7 @@ def test_invalid_operator_inputs_are_private(packet: Path) -> None:
         ("--course", "../lab=730099"),
         ("--course", f"other={COURSE}"),
         ("--origin", "https://fictional-private-marker@example.invalid"),
+        ("--origin", "https://example.invalid:fictional-private-marker"),
         ("--fictional-private-marker",),
     ):
         code, result = run(packet, *args)

@@ -97,7 +97,7 @@ def _time(value: Any) -> datetime | None:
             if result.tzinfo is not None:
                 return result.astimezone(UTC)
         except (ValueError, OverflowError):
-            pass
+            return None
     return None
 
 
@@ -108,7 +108,7 @@ def _points(value: Any) -> Decimal | None:
             if score.is_finite() and score >= 0:
                 return score
         except (InvalidOperation, ValueError):
-            pass
+            return None
     return None
 
 
@@ -136,7 +136,7 @@ def _courses(specs: list[str]) -> dict[str, str]:
 def _origin(value: str) -> str:
     try:
         url = urlsplit(value)
-        if (
+        valid = (
             url.scheme == "https"
             and url.hostname
             and url.username is None
@@ -146,10 +146,11 @@ def _origin(value: str) -> str:
             and not url.fragment
             and not any(c.isspace() for c in value)
             and (url.port is None or url.port > 0)
-        ):
-            return value.rstrip("/")
+        )
     except ValueError:
-        pass
+        valid = False
+    if valid:
+        return value.rstrip("/")
     raise InvalidPacket("A trusted HTTPS Canvas origin is required.")
 
 
