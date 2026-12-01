@@ -76,7 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Promoted the reviewed SDM authoring/gradebook implementation, GET refresh
   worker, integrity-checked private PIN exporter and archive-compatibility
   preflight into fork `main` through [PR #5](https://github.com/sirdanielm/canvas-mcp/pull/5).
-  The operational `feature/sdm-authoring` branch remains synchronized.
+  The operational `feature/sdm-authoring` branch was synchronized for that promotion.
 - Updated the frozen optional hosted dependency `urllib3` from 2.7.0 to 2.8.0
   after the dependency gate found three vulnerabilities; fresh dependency,
   security and enhancement CI passed. This changes no write policy or runtime

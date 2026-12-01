@@ -208,6 +208,23 @@ The operator closed that publisher after verification and qualified the
 installed verifier to audit the retained evidence.
 [Paper-credit workflow](sdm-gradebook-workflow.md#manual-paper-credit-reconciliation).
 
+### December 1 maintenance review
+
+Fork `main` includes the November 27 checklist procedure and source
+clarifications through [PR #93](https://github.com/sirdanielm/canvas-mcp/pull/93).
+The installation-compatible branch carries the checklist package from
+[PR #90](https://github.com/sirdanielm/canvas-mcp/pull/90). Use the selected
+profile's installation record for the actual source and reviewed capabilities.
+A source revision can be available before a client reconnects to it.
+
+Two changes are available for review. The
+[formative posting draft](https://github.com/sirdanielm/canvas-mcp/pull/94)
+verifies saved posting observations and replays private receipts offline.
+The [null grade flag draft](https://github.com/sirdanielm/canvas-mcp/pull/95)
+carries an upstream fix for course-grade calculations. Both are proposed
+source changes. The running GET-only worker and dedicated read, authoring
+and writer profiles retain their separate qualified pins.
+
 ## Next work and ownership
 
 | Lane | Owner and next proof |
