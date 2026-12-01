@@ -217,13 +217,15 @@ The installation-compatible branch carries the checklist package from
 profile's installation record for the actual source and reviewed capabilities.
 A source revision can be available before a client reconnects to it.
 
-Two changes are available for review. The
-[formative posting draft](https://github.com/sirdanielm/canvas-mcp/pull/94)
-verifies saved posting observations and replays private receipts offline.
-The [null grade flag draft](https://github.com/sirdanielm/canvas-mcp/pull/95)
-carries an upstream fix for course-grade calculations. Both are proposed
-source changes. The running GET-only worker and dedicated read, authoring
-and writer profiles retain their separate qualified pins.
+Two source changes merged into fork `main` on December 1, 2026. The
+[formative posting verifier](https://github.com/sirdanielm/canvas-mcp/pull/94)
+checks saved Canvas observations and replays private receipts offline. The
+[operator manual](../OPERATOR-MANUAL.md#verify-a-full-credit-formative-score-after-import)
+describes the evidence and command. The
+[null grade flag fix](https://github.com/sirdanielm/canvas-mcp/pull/95)
+preserves course-grade calculation when Canvas sends an optional flag as
+null. The running GET-only worker and dedicated read, authoring and writer
+profiles retain their separate source pins and installation records.
 
 ## Next work and ownership
 
