@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -74,6 +75,7 @@ def run(root: Path, action: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         check=False,
+        timeout=5,
     )
 
 
@@ -162,3 +164,63 @@ def test_registration_repoint_enablement_and_unreadable_evidence(
     (root / "baseline").write_text("bad json: private-operator-value", encoding="utf-8")
     result = run(root, "verify")
     assert result.returncode != 0 and "private-operator-value" not in result.stderr
+
+
+@pytest.mark.parametrize("relative", ["config.toml", "skill/profiles.json"])
+def test_configuration_inputs_must_be_regular_files(
+    installation: Path, relative: str
+) -> None:
+    path = installation / relative
+    path.unlink()
+    os.mkfifo(path)
+    result = run(installation, "snapshot")
+    assert result.returncode != 0 and "HOLD:" in result.stderr
+    assert str(installation) not in result.stderr
+    assert not (installation / "baseline").exists()
+
+
+def test_registered_input_links_and_private_receipt_link_policy(
+    installation: Path,
+) -> None:
+    for relative in ("config.toml", "skill/profiles.json", "python"):
+        path = installation / relative
+        target = path.with_suffix(".target")
+        path.rename(target)
+        path.symlink_to(target)
+    assert run(installation, "snapshot").returncode == 0
+    assert run(installation, "verify").returncode == 0
+    receipt = installation / "baseline"
+    target = receipt.with_suffix(".saved")
+    receipt.rename(target)
+    receipt.symlink_to(target)
+    result = run(installation, "verify")
+    assert result.returncode != 0 and "single owner-only" in result.stderr
+
+
+def test_private_pin_inside_scanned_source_checks_ownership_policy(
+    installation: Path,
+) -> None:
+    release = installation / "private-release"
+    binding = release / "src/scope.private.json"
+    (release / "scope.private.json").rename(binding)
+    profiles = installation / "skill/profiles.json"
+    content = json.loads(profiles.read_bytes())
+    pins = content["attempted"]["pins"]
+    pins["src/scope.private.json"] = pins.pop("scope.private.json")
+    profiles.write_text(json.dumps(content), encoding="utf-8")
+    assert run(installation, "snapshot").returncode == 0
+    binding.chmod(0o644)
+    result = run(installation, "verify")
+    assert result.returncode != 0 and "permissions changed" in result.stderr
+
+
+def test_input_replaced_during_observation_is_held(tmp_path: Path) -> None:
+    checker = runpy.run_path(str(CHECK))
+    original = tmp_path / "input.json"
+    replacement = tmp_path / "updated.json"
+    original.write_bytes(b"old")
+    replacement.write_bytes(b"new")
+    with pytest.raises(checker["Hold"], match="input changed during observation"):
+        with checker["regular_input"](original, reason="invalid input") as stream:
+            assert stream.read() == b"old"
+            replacement.replace(original)
