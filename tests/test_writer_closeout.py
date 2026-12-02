@@ -1,0 +1,130 @@
+"""Exercise the offline closeout command with a disposable writer installation."""
+
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+CHECK = Path(__file__).parents[1] / "scripts/check_writer_closeout.py"
+
+
+@pytest.fixture
+def installation(tmp_path: Path) -> Path:
+    release = tmp_path / "private-release"
+    (release / "scripts").mkdir(parents=True)
+    (release / "src").mkdir()
+    launcher = release / "scripts/launcher.py"
+    launcher.write_text("raise RuntimeError('writer must never launch')")
+    (release / "src/helper.py").write_text("v = 1")
+    binding = release / "scope.private.json"
+    binding.write_text("private-operator-value")
+    binding.chmod(0o600)
+    interp = tmp_path / "python"
+    interp.write_bytes(b"fake interpreter that cannot be executed")
+    interp.chmod(0o700)
+    skill = tmp_path / "skill"
+    (skill / "scripts").mkdir(parents=True)
+    (skill / "scripts/profile.py").write_text("raise RuntimeError('do not execute')")
+    profile = {
+        "interpreter": str(interp),
+        "interpreter_sha256": hashlib.sha256(interp.read_bytes()).hexdigest(),
+        "attempted": {
+            "checkout": str(release),
+            "launcher": "scripts/launcher.py",
+            "pins": {
+                name: hashlib.sha256((release / name).read_bytes()).hexdigest()
+                for name in ("scripts/launcher.py", "scope.private.json")
+            },
+        },
+    }
+    (skill / "profiles.json").write_text(json.dumps(profile))
+    (tmp_path / "config.toml").write_text(
+        f'[mcp_servers.canvas-writer]\ncommand = "{interp}"\n'
+        f'args = ["-I","-B","{launcher}"]\n'
+        '[mcp_servers.canvas-writer.env]\nCANVAS_WRITER_ENABLED = "true"\n'
+        'OTHER_SETTING = "private-operator-value"\n'
+    )
+    return tmp_path
+
+
+def run(root: Path, action: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable,
+            str(CHECK),
+            action,
+            str(root / "baseline"),
+            "--config",
+            str(root / "config.toml"),
+            "--skill",
+            str(root / "skill"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_unchanged_unrelated_changes_and_private_nonoverwriting_baseline(
+    installation: Path,
+) -> None:
+    root = installation
+    assert run(root, "snapshot").returncode == 0
+    baseline = root / "baseline"
+    assert baseline.stat().st_mode & 0o777 == 0o600
+    saved = baseline.read_text()
+    assert str(root) not in saved and "private-operator-value" not in saved
+    assert run(root, "snapshot").returncode != 0
+    assert baseline.read_text() == saved
+    with (root / "config.toml").open("a") as config:
+        config.write('[mcp_servers.other]\ncommand = "another"\n')
+    assert run(root, "verify").returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("relative", "message"),
+    [
+        ("private-release/src/helper.py", "release_source"),
+        ("private-release/src/new.py", "release_source"),
+        ("private-release/scope.private.json", "reviewed skill pin"),
+        ("skill/scripts/profile.py", "skill_launcher"),
+        ("python", "interpreter pin"),
+    ],
+)
+def test_release_drift_is_reported_without_paths_or_values(
+    installation: Path, relative: str, message: str
+) -> None:
+    assert run(installation, "snapshot").returncode == 0
+    (installation / relative).write_text("private-new-value")
+    result = run(installation, "verify")
+    assert result.returncode != 0 and message in result.stderr
+    assert (
+        str(installation) not in result.stderr
+        and "private-new-value" not in result.stderr
+    )
+
+
+def test_private_pin_permissions_affect_runtime_eligibility(installation: Path) -> None:
+    assert run(installation, "snapshot").returncode == 0
+    (installation / "private-release/scope.private.json").chmod(0o644)
+    assert "permissions changed" in run(installation, "verify").stderr
+
+
+def test_registration_repoint_enablement_and_unreadable_evidence(
+    installation: Path,
+) -> None:
+    root = installation
+    assert run(root, "snapshot").returncode == 0
+    config = root / "config.toml"
+    original = config.read_text()
+    config.write_text(original.replace("scripts/launcher.py", "scripts/old.py"))
+    assert "disagree" in run(root, "verify").stderr
+    config.write_text(original.replace('"true"', '"false"'))
+    assert "registration" in run(root, "verify").stderr
+    config.write_text(original)
+    (root / "baseline").write_text("bad json: private-operator-value")
+    result = run(root, "verify")
+    assert result.returncode != 0 and "private-operator-value" not in result.stderr
