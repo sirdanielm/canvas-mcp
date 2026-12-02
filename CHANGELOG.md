@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep the course grade calculation available when Canvas returns null for a
+  grade flag. A null `excused`, `missing`, `late`, `published` or
+  `omit_from_final_grade` uses the existing behavior for an absent field.
+  Non-boolean values such as the string `"false"` still fail validation.
+  [Upstream fix](https://github.com/vishalsachdev/canvas-mcp/pull/611).
+
 - Handle nullable assignment submission types in student status without losing
   neighboring results. Excused work is excluded from the missing bucket even
   when Canvas retains a missing flag; non-excused manual missing overrides and
@@ -48,10 +54,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### SDM fork maintenance
 
-- Added an opt-in gradebook owner for exact checklist score reviews and a
-  verifier for protected Canvas readbacks. The verifier checks the grade,
-  comments, posting state, submission history and the exact preview link after
-  a score update.
+- On November 25, 2026, revision `9403ecf` added the opt-in checklist score
+  profile and a verifier for posted paper-credit corrections. The operator
+  recorded the [qualification of the closed release](docs/goals-and-status.md#november-25-checklist-score-qualification).
+- On November 27, 2026, clarified which commands need an active release and
+  how to verify a closed release from its retained evidence. The 71 fictional
+  registration and readback tests passed locally against source revision
+  `7cb3837`, including activation withdrawal and changes to protected fields.
+  The [paper-credit procedure](docs/sdm-gradebook-workflow.md#manual-paper-credit-reconciliation)
+  explains how the owner checks the readback against both pre-send observations.
 
 - Added offline, source-bound Unit 3 feedback staging and disabled comment-
   connection proposals. Closed exports retain malformed cases beside valid
@@ -71,7 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Promoted the reviewed SDM authoring/gradebook implementation, GET refresh
   worker, integrity-checked private PIN exporter and archive-compatibility
   preflight into fork `main` through [PR #5](https://github.com/sirdanielm/canvas-mcp/pull/5).
-  The operational `feature/sdm-authoring` branch remains synchronized.
+  The operational `feature/sdm-authoring` branch was synchronized for that promotion.
 - Updated the frozen optional hosted dependency `urllib3` from 2.7.0 to 2.8.0
   after the dependency gate found three vulnerabilities; fresh dependency,
   security and enhancement CI passed. This changes no write policy or runtime

@@ -200,6 +200,81 @@ Typed Unit 1 mapping supports its admitted policy and explicit scale, including 
 
 Teacher acceptance, local staging and Canvas delivery are separate outcomes. For a summative pair retain one reviewed result's score and full feedback together, then verify the two outbound channels independently. Participation publication remains score-only, with analysis/provenance private.
 
+### Verify a full-credit formative score after import
+
+Run the command from a checkout with the Canvas MCP Python environment. Supply
+the trusted Canvas origin and course bindings from the installation. Repeat
+`--course` for each course. This example uses a fictional origin and course.
+
+```sh
+.venv/bin/python -m canvas_mcp.gradebook.formative_posting \
+  --origin https://classroom.example.invalid --course lab=730001 \
+  --stage "$VERIFIED_STAGE" --snapshot "$COMPLETED_CAPTURE"
+```
+
+**Local inputs.** Select the completed, unmodified directories from the staging
+and capture workflows. The stage must contain `plan.private.json`,
+`staged-targets.private.json` and `verified.safe.json`. The command checks the
+target list against the plan, the staged and held counts, and both workbook
+preservation flags. Only staged targets enter the result.
+
+| Saved observation | Evidence the command reads |
+| --- | --- |
+| Accepted archive | `ARCHIVE-READBACK.safe.json` and `manifest.safe.json` must bind the capture directory name and establish complete assignment coverage and the GET interval. Under each course label it reads `gradebook-verified.private.json`, `assignments.json`, `active-enrollments-verified.private.json` and `submissions/<assignment-id>.private.json`. |
+| Targeted GET | `get-receipt.safe.json` supplies completion time `at` and, when available, `started_at`. Course files are `<label>-assignments.private.json`, `<label>-roster.private.json` and `<label>-<assignment-id>.private.json`. Explicit `scope_courses` must match the staged courses exactly. For an older count-only scope, supply the complete trusted course map used by the capture. |
+
+A capture starting before staging is stale. When a legacy targeted GET records
+only its completion time, a qualifying row needs a `graded_at` or `posted_at`
+between stage verification and GET completion. A later completion timestamp
+alone leaves that row's timing unproven.
+
+**Reading the result.** Standard output is one JSON object with aggregate counts
+and reasons. A verified posting means the saved observation showed a unique
+active enrollment and the intended submission, attempt and submission time.
+The assignment URL, course and maximum matched. Canvas reported the full
+staged value in both `score` and `entered_score`, marked the current attempt
+graded, and supplied a valid `posted_at` by capture completion. Null and false
+`excused` both mean unexcused. Verification describes the state Canvas showed.
+Attributing a change to a particular import requires separate evidence.
+
+| Exit | Status | Interpretation |
+| --- | --- | --- |
+| 0 | `VERIFIED_POSTED` | Every staged target was observed posted. This also applies when a score already equaled full credit at baseline and the capture verifies posting. |
+| 0 | `NO_TARGETS` | The verified stage contained zero targets and zero postings were verified. |
+| 1 | `RECONCILE` | Read `state_counts`. `GRADED_UNPOSTED` means both scores match on the graded current attempt with a null posting time. `PENDING_ORIGINAL_GRADE` means the original blank or lower score persists. Other reasons distinguish higher scores, conflicting grades, protected status, changed attempts, ambiguous or missing evidence, and timing holds. Verified rows still count in a mixed batch. |
+| 2 | `INVALID_INPUT` | Check the operator arguments, stage, snapshot receipt or optional receipt destination. The output includes a privacy-safe reason. |
+
+By default the command only reads local files. On POSIX, add
+`--out "$PRIVATE_RECEIPTS"` to save an immutable gradebook receipt in an existing
+mode-0700 directory. The receipt contains input hashes, the operator bindings
+and per-target evidence references and outcomes. Repeating the same inputs
+reuses the same `receipt-<digest>.json` artifact. Keep the receipt private.
+
+#### Reproduce a saved posting receipt
+
+Use the same stage, snapshot, trusted origin and course arguments as the
+verification command above. Add `--audit-receipt "$SAVED_RECEIPT"`, pointing
+to the selected `receipt-<digest>.json` in its private directory. Audit requires POSIX
+file handling and accepts a read-only receipt directory. Choose one receipt option per run.
+
+The audit checks the receipt's canonical content digest against its filename,
+then compares it with a receipt regenerated from the supplied bindings and
+saved packets. The comparison covers the bytes of each consumed evidence file.
+Even a whitespace change in an input produces a different receipt.
+
+| Audit exit | Result |
+| --- | --- |
+| 0 | `RECEIPT_MATCH`. The named receipt reproduced. The separate `posting` object holds the fresh aggregate result, which can include pending or held targets or an empty stage. |
+| 1 | `RECEIPT_MISMATCH`. The receipt's content digest matched its filename, but replay produced a different receipt. `posting` describes the supplied packets. |
+| 2 | `INVALID_INPUT`. Check the arguments, required evidence and receipt format, filename and readability. The receipt and its immediate directory must be real filesystem entries. |
+
+A required evidence file may already have been unavailable when a held result
+was saved. Auditing that receipt while the file is still unavailable exits 2.
+
+A match establishes reproducibility of the saved observation. Its provenance
+depends on the operator's trusted copy. Current Canvas state requires a later
+observation.
+
 ### Individual Canvas scores and feedback
 
 Use the configured `canvas-writer` connection. Resolve the course, assignment,
