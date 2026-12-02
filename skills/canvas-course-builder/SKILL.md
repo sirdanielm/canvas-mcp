@@ -106,6 +106,19 @@ Linking items to modules... 58/58 done
 
 Record created IDs and completed links as work succeeds. On an uncertain response, inspect target state before retrying; an error is not proof that creation failed. Hold only affected objects/dependencies and continue independent items. Resume at the first unfinished object instead of rebuilding the course. Verify final structure, order and publication states against the requested specification.
 
+#### New Quizzes with shared item banks
+
+When the build calls for a shared bank, check its course-sharing settings for
+each intended course. Reuse existing access. If the request includes sharing,
+use view access for a course that only needs to draw questions. In each
+destination quiz, open **Build → Item Banks** and select the intended bank.
+Check the saved draw count and points per question. For formula questions,
+preview generated values and verify the accepted answer tolerance.
+
+Read back the quiz assignment and its module item to verify their requested
+visibility before reporting the build complete. [Canvas instructor guide to
+sharing item banks](https://community.instructure.com/en/kb/articles/661086-how-do-i-share-an-item-bank-in-new-quizzes)
+
 ### 5. Report Results
 
 ```
