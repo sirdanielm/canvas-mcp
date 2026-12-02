@@ -54,6 +54,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### SDM fork maintenance
 
+- On December 2, 2026, the fork added an offline comparison of the ordinary
+  Canvas writer installation. The operator saved a private baseline and compared
+  it with a second observation of the same installation. This lets an operator
+  distinguish changes to local writer files from changes to repository source.
+  A same-day correction made the checker reject special files promptly and
+  verify private receipt permissions on the file it actually reads.
+  [PR #100](https://github.com/sirdanielm/canvas-mcp/pull/100).
+  [What the comparison covers](docs/repository-maintenance.md#ordinary-writer-closeout-check).
+- Earlier that day, the fork recovered the worksheet image banner and documented
+  how to check shared item-bank draws in the destination quiz. It also excluded
+  private authoring templates from routine Git staging and recorded the November
+  27 draft readback as a dated handoff.
+  [PR #97](https://github.com/sirdanielm/canvas-mcp/pull/97),
+  [PR #98](https://github.com/sirdanielm/canvas-mcp/pull/98),
+  [PR #99](https://github.com/sirdanielm/canvas-mcp/pull/99),
+  [PR #92](https://github.com/sirdanielm/canvas-mcp/pull/92).
+
 - On November 25, 2026, revision `9403ecf` added the opt-in checklist score
   profile and a verifier for posted paper-credit corrections. The operator
   recorded the [qualification of the closed release](docs/goals-and-status.md#november-25-checklist-score-qualification).

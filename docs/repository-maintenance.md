@@ -78,8 +78,6 @@ advancing operation-specific heartbeat independently.
    files. Compare advertised remote heads (`git ls-remote --heads origin`) with
    local/tracking refs; stale tracking refs are not server evidence. Identify
    MCP/LaunchAgent runtime paths and active operations before changing a checkout.
-   For an installed ordinary writer, capture its [offline baseline](#ordinary-writer-closeout-check)
-   before changing source.
 2. Preserve exact tracked/untracked changes, ignored evidence and recoverable
    history separately. Verify the snapshot and retain recovery references.
 3. Keep one active promotion candidate from the reviewed base. Compare intended
@@ -101,7 +99,6 @@ advancing operation-specific heartbeat independently.
    unique or operational work, and verify a private recovery bundle first. Remove
    a merged remote branch only with an exact-tip lease so a concurrent update
    prevents deletion; then refresh remote-tracking refs and verify the result.
-   Rerun the ordinary writer check against the original closeout baseline.
 6. Plan installation separately with the runtime owner at an idle checkpoint.
    Record exact adopted hashes and readback. Follow the
    [worker runbook](sdm-gradebook-worker.md); never restart shared MCP processes
@@ -115,29 +112,32 @@ case does not prevent independent source fixes and reviewed closeout.
 
 ### Ordinary writer closeout check
 
-Use Python 3.11 or later and the same reviewed copy of
-[`scripts/check_writer_closeout.py`](../scripts/check_writer_closeout.py) for both
-commands. Set `receipt` to a new file in the existing private closeout folder.
+On December 2, 2026, the operator tested an offline comparison to see whether
+the ordinary writer installation changed during repository maintenance. A
+snapshot matched an immediate comparison on the same installation. That result
+covers the interval beginning with the snapshot.
+[PR #100](https://github.com/sirdanielm/canvas-mcp/pull/100).
+
+To make the same comparison on a POSIX installation with Python 3.11 or later,
+set `receipt` to a new file path in a private directory. These examples use the
+same copy of the [checker](../scripts/check_writer_closeout.py) both times.
 
 ```sh
 python3 scripts/check_writer_closeout.py snapshot "$receipt"
-# Perform source maintenance.
+# Repeat after the maintenance being compared.
 python3 scripts/check_writer_closeout.py verify "$receipt"
 ```
 
-The check reads the registered ordinary writer, its installed attempted-submission
-skill profile and all files in the skill's `scripts/` directory (including batch
-helpers), the executable interpreter, reviewed file pins and all files under the
-release's `src/` and `scripts/`. It checks agreement
-between the two launch routes. The baseline contains component digests and is
-created with owner-only access. Keep it with the private closeout record. A
-changed launcher, pin or component gives a nonzero exit. Preserve that result
-and investigate the affected installation before adopting another release.
+The checker compares the registered command and arguments with the installed
+attempted-submission profile. It checks the interpreter and file pins, the
+permissions of private binding files, and the contents of the release's
+`src/` and `scripts/` directories and the skill's `scripts/` directory.
+The owner-only receipt stores component digests. Verification exits nonzero
+when the observed components differ or required evidence is unavailable.
 
-This check executes no installed launcher and makes no Canvas request. Record
-loaded-session status and assignment eligibility separately. When a preview
-declines, retain its specific reason, including grading-mode coverage or late
-policy, alongside the installation check.
+Both commands run offline. A match establishes what the checker observed on
+disk. The running session, the assignment's grading mode and its late policy
+have their own evidence in the writer workflow.
 
 ## Optional session briefing
 
