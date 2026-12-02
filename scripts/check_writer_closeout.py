@@ -33,7 +33,9 @@ def walk_error(error: OSError) -> None:
 
 
 def observe(config: Path, skill: Path) -> dict[str, str]:
-    entry = tomllib.loads(config.read_text())["mcp_servers"]["canvas-writer"]
+    entry = tomllib.loads(config.read_text(encoding="utf-8"))["mcp_servers"][
+        "canvas-writer"
+    ]
     profiles = json.loads((skill / "profiles.json").read_bytes())
     route = profiles["attempted"]
     interpreter = Path(profiles["interpreter"])
@@ -118,10 +120,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
+        if os.name != "posix":
+            raise Hold("POSIX file ownership required for this installed writer")
         current = observe(args.config, args.skill)
         if args.operation == "snapshot":
             flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
-            with os.fdopen(os.open(args.baseline, flags, 0o600), "w") as stream:
+            with os.fdopen(
+                os.open(args.baseline, flags, 0o600), "w", encoding="utf-8"
+            ) as stream:
                 json.dump({"contract": CONTRACT, "components": current}, stream)
                 stream.flush()
                 os.fsync(stream.fileno())
