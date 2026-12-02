@@ -69,11 +69,10 @@ def observe(config: Path, skill: Path) -> dict[str, str]:
             if any((Path(here) / d).is_symlink() for d in dirs):
                 raise Hold("unexpected source directory link")
             for name in files:
-                if name.endswith(".py"):
-                    path = Path(here) / name
-                    if path.is_symlink():
-                        raise Hold("unexpected source file link")
-                    source[path.relative_to(release).as_posix()] = file_sha(path)
+                path = Path(here) / name
+                if path.is_symlink() or not path.is_file():
+                    raise Hold("unexpected release file type")
+                source[path.relative_to(release).as_posix()] = file_sha(path)
     for name, expected in pins.items():
         relative = Path(name)
         path = release / relative
@@ -133,9 +132,14 @@ def main(argv: list[str] | None = None) -> int:
                 os.fsync(stream.fileno())
             print("Saved writer installation baseline.")
             return 0
-        mode = args.baseline.lstat().st_mode
-        if not stat.S_ISREG(mode) or mode & 0o077:
-            raise Hold("owner-only regular baseline required")
+        info = args.baseline.lstat()
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_nlink != 1
+            or info.st_mode & 0o077
+        ):
+            raise Hold("single owner-only regular baseline required")
         baseline = json.loads(args.baseline.read_bytes())
         if (
             baseline["contract"] != CONTRACT

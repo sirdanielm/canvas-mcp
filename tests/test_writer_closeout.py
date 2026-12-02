@@ -98,6 +98,8 @@ def test_unchanged_unrelated_changes_and_private_nonoverwriting_baseline(
     [
         ("private-release/src/helper.py", "release_source"),
         ("private-release/src/new.py", "release_source"),
+        ("private-release/src/new.pyc", "release_source"),
+        ("private-release/src/options.json", "release_source"),
         ("private-release/scope.private.json", "reviewed skill pin"),
         ("skill/scripts/profile.py", "skill_launcher"),
         ("python", "interpreter pin"),
@@ -120,6 +122,16 @@ def test_private_pin_permissions_affect_runtime_eligibility(installation: Path) 
     assert run(installation, "snapshot").returncode == 0
     (installation / "private-release/scope.private.json").chmod(0o644)
     assert "permissions changed" in run(installation, "verify").stderr
+
+
+def test_special_files_and_linked_baselines_are_held(installation: Path) -> None:
+    assert run(installation, "snapshot").returncode == 0
+    fifo = installation / "private-release/src/pipe"
+    os.mkfifo(fifo)
+    assert "unexpected release file type" in run(installation, "verify").stderr
+    fifo.unlink()
+    (installation / "linked-baseline").hardlink_to(installation / "baseline")
+    assert "single owner-only" in run(installation, "verify").stderr
 
 
 def test_registration_repoint_enablement_and_unreadable_evidence(

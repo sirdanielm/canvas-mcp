@@ -127,7 +127,7 @@ python3 scripts/check_writer_closeout.py verify "$receipt"
 
 The check reads the registered ordinary writer, its installed attempted-submission
 skill profile and launcher, the executable interpreter, reviewed file pins and
-Python sources under the release's `src/` and `scripts/`. It checks agreement
+all files under the release's `src/` and `scripts/`. It checks agreement
 between the two launch routes. The baseline contains component digests and is
 created with owner-only access. Keep it with the private closeout record. A
 changed launcher, pin or component gives a nonzero exit. Preserve that result
