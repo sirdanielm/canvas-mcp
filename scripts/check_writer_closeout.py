@@ -32,6 +32,23 @@ def walk_error(error: OSError) -> None:
     raise error
 
 
+def installed_files(root: Path, *subdirs: str) -> dict[str, str]:
+    result = {}
+    for dirname in subdirs:
+        directory = root / dirname
+        if not directory.is_dir() or directory.is_symlink():
+            raise Hold("installation directory unavailable")
+        for here, dirs, files in os.walk(directory, onerror=walk_error):
+            if any((Path(here) / d).is_symlink() for d in dirs):
+                raise Hold("unexpected installation directory link")
+            for name in files:
+                path = Path(here) / name
+                if path.is_symlink() or not path.is_file():
+                    raise Hold("unexpected installation file type")
+                result[path.relative_to(root).as_posix()] = file_sha(path)
+    return result
+
+
 def observe(config: Path, skill: Path) -> dict[str, str]:
     entry = tomllib.loads(config.read_text(encoding="utf-8"))["mcp_servers"][
         "canvas-writer"
@@ -60,19 +77,10 @@ def observe(config: Path, skill: Path) -> dict[str, str]:
     pins = route["pins"]
     if not isinstance(pins, dict) or launcher not in pins:
         raise Hold("missing launcher pin")
-    source = {}
-    for dirname in ("src", "scripts"):
-        directory = release / dirname
-        if not directory.is_dir() or directory.is_symlink():
-            raise Hold("release source directory unavailable")
-        for here, dirs, files in os.walk(directory, onerror=walk_error):
-            if any((Path(here) / d).is_symlink() for d in dirs):
-                raise Hold("unexpected source directory link")
-            for name in files:
-                path = Path(here) / name
-                if path.is_symlink() or not path.is_file():
-                    raise Hold("unexpected release file type")
-                source[path.relative_to(release).as_posix()] = file_sha(path)
+    source = installed_files(release, "src", "scripts")
+    helpers = installed_files(skill, "scripts")
+    if "scripts/profile.py" not in helpers:
+        raise Hold("installed skill launcher unavailable")
     for name, expected in pins.items():
         relative = Path(name)
         path = release / relative
@@ -98,7 +106,7 @@ def observe(config: Path, skill: Path) -> dict[str, str]:
         "registration": fingerprint(entry),
         "attempted_profile": fingerprint(route),
         "interpreter": fingerprint([str(interpreter.resolve()), interpreter_sha]),
-        "skill_launcher": file_sha(skill / "scripts/profile.py"),
+        "skill_scripts": fingerprint(helpers),
         "release_source": fingerprint([str(release.resolve()), source]),
     }
 
