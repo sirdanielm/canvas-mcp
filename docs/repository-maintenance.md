@@ -78,6 +78,8 @@ advancing operation-specific heartbeat independently.
    files. Compare advertised remote heads (`git ls-remote --heads origin`) with
    local/tracking refs; stale tracking refs are not server evidence. Identify
    MCP/LaunchAgent runtime paths and active operations before changing a checkout.
+   For an installed ordinary writer, capture its [offline baseline](#ordinary-writer-closeout-check)
+   before changing source.
 2. Preserve exact tracked/untracked changes, ignored evidence and recoverable
    history separately. Verify the snapshot and retain recovery references.
 3. Keep one active promotion candidate from the reviewed base. Compare intended
@@ -99,6 +101,7 @@ advancing operation-specific heartbeat independently.
    unique or operational work, and verify a private recovery bundle first. Remove
    a merged remote branch only with an exact-tip lease so a concurrent update
    prevents deletion; then refresh remote-tracking refs and verify the result.
+   Rerun the ordinary writer check against the original closeout baseline.
 6. Plan installation separately with the runtime owner at an idle checkpoint.
    Record exact adopted hashes and readback. Follow the
    [worker runbook](sdm-gradebook-worker.md); never restart shared MCP processes
@@ -109,6 +112,32 @@ worktrees, local commits and the requested PR workflow without repeated approval
 Begin independent files immediately; notify owners and wait only for an actual
 overlapping writer or an essential unresolved decision. A held runtime or private
 case does not prevent independent source fixes and reviewed closeout.
+
+### Ordinary writer closeout check
+
+Use Python 3.11 or later and the same reviewed copy of
+[`scripts/check_writer_closeout.py`](../scripts/check_writer_closeout.py) for both
+commands. Set `receipt` to a new file in the existing private closeout folder.
+
+```sh
+python3 scripts/check_writer_closeout.py snapshot "$receipt"
+# Perform source maintenance.
+python3 scripts/check_writer_closeout.py verify "$receipt"
+```
+
+The check reads the registered ordinary writer, its installed attempted-submission
+skill profile and all files in the skill's `scripts/` directory (including batch
+helpers), the executable interpreter, reviewed file pins and all files under the
+release's `src/` and `scripts/`. It checks agreement
+between the two launch routes. The baseline contains component digests and is
+created with owner-only access. Keep it with the private closeout record. A
+changed launcher, pin or component gives a nonzero exit. Preserve that result
+and investigate the affected installation before adopting another release.
+
+This check executes no installed launcher and makes no Canvas request. Record
+loaded-session status and assignment eligibility separately. When a preview
+declines, retain its specific reason, including grading-mode coverage or late
+policy, alongside the installation check.
 
 ## Optional session briefing
 
