@@ -132,8 +132,11 @@ and match the total to live assignment points. Preserve separate Core and
 Advanced requirements; never invent worksheet links or point allocations.
 
 Place submission guidance above the embedded rubric. Match the banner to the
-assignment's actual submission route. For worksheets and simulations launched
-through an External Tool, use:
+assignment's actual submission route. For worksheet pages submitted as images
+through a Google Assignments new-window launch, use the
+[worksheet image banner](authoring-templates/chemistry/worksheet-images-banner.txt)
+as a separate highlighted paragraph before the learning intention. For other
+worksheets and simulations launched through an External Tool, use:
 
 > **SUBMIT your work BELOW (scroll down → click "Load [Assignment] in a new window")**
 

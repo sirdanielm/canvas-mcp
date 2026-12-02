@@ -7,9 +7,11 @@ to select the target and the applicable authoring profile.
 1. Start with the approved worksheet and rubric for the exact Core or Advanced
    assignment. Fill each placeholder with the approved learning intention,
    scope, supports, directions, and resource links. Escape text and URL values.
-2. Use the actual submission route in both the highlighted banner and the
-   closing directions. Include new-window instructions for an External Tool
-   only when the assignment uses that launch. Omit inapplicable resource links.
+2. For worksheet pages submitted as images through a Google Assignments
+   new-window launch, copy the [worksheet image banner](worksheet-images-banner.txt)
+   into `SUBMISSION_BANNER`. Keep the literal lowercase `[assignment]`.
+   For other routes, describe the actual submission action. Match the closing
+   directions to the banner and omit inapplicable resource links.
 3. Fill the three rubric columns with item labels, expected evidence, and points.
    Use a row header for each criterion. Check that the sum of criterion points
    matches the assignment's `points_possible`.

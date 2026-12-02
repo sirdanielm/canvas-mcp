@@ -1,9 +1,12 @@
 <!-- Fill every {{TOKEN}} from the approved assignment package.
      Escape text and URL substitutions. Use reviewed markup for *_HTML fields.
      Omit inapplicable optional paragraphs and links.
-     Describe the actual submission route in the banner and final directions.
+     For Google Assignments worksheet-image submissions with a new-window launch,
+     use worksheet-images-banner.txt for SUBMISSION_BANNER.
+     For another route supply its actual student action. Match closing directions.
      Keep approved evidence and scoring guidance inside the rubric cells. -->
-<p><strong><span style="background-color: #ffff00;"><u>{{SUBMISSION_BANNER}}</u></span><br><br>Learning intention {{LEARNING_INTENTION_CODE}}:</strong> {{LEARNING_INTENTION_TEXT}}</p>
+<p><strong><span style="background-color: #ffff00;"><u>{{SUBMISSION_BANNER}}</u></span></strong></p>
+<p><strong>Learning intention {{LEARNING_INTENTION_CODE}}:</strong> {{LEARNING_INTENTION_TEXT}}</p>
 <p>{{ACTIVITY_OVERVIEW}}</p>
 <p><a href="{{STUDENT_WORKSHEET_URL}}">Open the student worksheet</a> · <a href="{{LESSON_SLIDES_URL}}">Lesson slides</a></p>
 <p>Materials: {{MATERIALS}}</p>
