@@ -138,6 +138,9 @@ internal/overhaul/*
 docs/*.local.*
 docs/compliance/
 
+# Private operator template sources and provenance.
+/docs/authoring-templates/fdhs-chemistry/
+
 # Claude Desktop Extension build artifact
 *.mcpb
 
