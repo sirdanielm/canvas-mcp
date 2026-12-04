@@ -162,7 +162,7 @@ For daily operation, save and pause worksheet edits. Require mode-correct READY 
   --request-id REQUEST_UUID
 ```
 
-Record the request UUID. Resume editing only when that exact operation is VERIFIED, its preservation receipt is complete, `finalized: true`, and queue cleanup is confirmed. A request acknowledgment, populated tab or READY heartbeat is insufficient. The standalone Desktop script also supports `fresh-get` and `review`; these are refresh/review actions, never Canvas publishers.
+Use the [worker receipt watcher](docs/sdm-gradebook-worker.md#everyday-use-and-local-operation) to verify the returned UUID. Resume editing only when that exact operation is VERIFIED, its preservation receipt is complete, `finalized: true`, and queue cleanup is confirmed. A request acknowledgment, populated tab or READY heartbeat is insufficient. The standalone Desktop script also supports `fresh-get` and `review`; these are refresh/review actions, never Canvas publishers.
 
 Review EDIT through the installed shortcut or `review_gradebook_edits`. Its coverage summary can expose new GET identities missing from EDIT. Append-only and sparse coverage planners exist, but there is no registered self-service MCP/Desktop append action. They require an exact reviewed engineering operation with native preflight and complete readback. Do not use full sync to work around a helper formula or incompatible axes. [Worker runbook](https://github.com/sirdanielm/canvas-mcp/blob/2e9370466f687868b983c6d6035643edf860dff5/docs/sdm-gradebook-worker.md), [coverage reconciliation](https://github.com/sirdanielm/canvas-mcp/blob/2e9370466f687868b983c6d6035643edf860dff5/docs/gradebook-edit-axis-reconciliation.md).
 
@@ -201,6 +201,11 @@ Typed Unit 1 mapping supports its admitted policy and explicit scale, including 
 Teacher acceptance, local staging and Canvas delivery are separate outcomes. For a summative pair retain one reviewed result's score and full feedback together, then verify the two outbound channels independently. Participation publication remains score-only, with analysis/provenance private.
 
 ### Verify a full-credit formative score after import
+
+This is a readback command, not the [formative review intake](docs/grass-workflow-integration.md#formative-review-evidence).
+A private handwriting recommendation, a held worklist member or a connected
+assignment lookup cannot substitute for a verified stage. Keep the score and
+comment permission paths separate; this command sends neither.
 
 Run the command from a checkout with the Canvas MCP Python environment. Supply
 the trusted Canvas origin and course bindings from the installation. Repeat

@@ -45,11 +45,13 @@ evidence without duplicate receiving rows.
 Printed OCR, MC mark detection, handwriting transcription and scoring need
 separate evidence. A missing transcript is not a blank, and a replay of saved
 answer rows does not prove autonomous reading of fresh scans. LocalGrAss owns
-shared intake/read tools, GrAss owns assessment scoring and feedback, and
-sdmGrAss owns the non-Canvas Sheet controller. Canvas owns exact destination
-bindings and protected EDIT/Canvas receiving. Non-Canvas Drive intake and the
-Canvas assignment fleet remain separately qualified lanes. This development
-goal changes no installed pin, pause, provider budget or classroom authority.
+the local intake, optical reader and private review tools. GrAss owns the
+standalone non-Canvas Sheet pipeline. sdmGrAss owns the Canvas assignment sheet
+graders and fleet. CanvasMCP owns retained Canvas intake, exact destination
+bindings, protected EDIT/Canvas delivery and readback. Standalone Drive intake
+does not depend on Canvas or on imported LocalGrAss evidence. Each route must
+be qualified separately. This changes no installed pin, provider budget or
+classroom authority.
 
 New model work is eligible only when Canvas is ungraded **and** no applicable
 successful durable model result exists. Eligibility alone does not clear source,
@@ -227,6 +229,31 @@ preserves course-grade calculation when Canvas sends an optional flag as
 null. The running GET-only worker and dedicated read, authoring and writer
 profiles retain their separate source pins and installation records.
 
+### December formative source and operator boundaries
+
+The [formative posting verifier](../OPERATOR-MANUAL.md#verify-a-full-credit-formative-score-after-import)
+reads already staged records and saved observations. It does not create a
+recommendation, stage a score or publish to Canvas. The
+[writer closeout check](repository-maintenance.md#ordinary-writer-closeout-check)
+checks reviewed local inputs; its source and fixture results do not establish
+that an installed writer was changed, is currently ready, or may be used.
+
+For native formative review, start with the accepted archive and the exact
+assignment/attempt and original-file binding. Treat missing grader Sheet
+enrichment as unavailable evidence, not as absence of work. An actual
+source, worksheet, or ownership conflict remains a hold. Distinguish an
+assignment with verified Canvas SpeedGrader ownership from one graded in
+Google Assignments; an external-tool tag alone does not select either route.
+For Google-managed work, the exact instructor turn-in and versioned original
+inventory require independent proof. For each required printed prompt, keep
+confirmed handwriting, verified no qualifying mark, and unresolved separate.
+OCR non-detection is not a verified blank. A header warning is not itself a
+handwriting judgment; actual ownership conflicts still require review.
+
+The [formative intake procedure](grass-workflow-integration.md#formative-review-evidence)
+describes the evidence checks. The installed operator and its receipts determine
+which stages ran for a specific capture.
+
 ## Next work and ownership
 
 | Lane | Owner and next proof |
@@ -235,7 +262,7 @@ profiles retain their separate source pins and installation records.
 | Unit 2 Sheet/menu and local tools | Original domain and tool owners prove each route with a real bound case; the sole EDIT writer retains complete score/feedback readback. |
 | Unit 1 and CER | Reuse qualified components and saved stages with each assignment's own source, form and policy; source installation in another lane does not prove this route. |
 | Private Canvas library and curriculum joins | Canvas owner verifies captures, retained bytes, reuse and accepted-capture promotion. LocalGrAss owns aggregate assignment lookup and downstream intake; curriculum joins use verified course/assignment IDs. |
-| Formative intake and participation | sdmGrAss and LocalGrAss owners join current exports, Canvas/Sheet observations and durable cache results; resolve exact holds without repeating valid successes. |
+| Formative intake and participation | CanvasMCP admits archive/attempt and grading route; sdmGrAss supplies optional Sheet enrichment; LocalGrAss supplies qualified local evidence. Keep protected holds and reuse exactly bound prior results. |
 | Target integrity and delivery | Canvas owner preserves GET/EDIT, teacher fields, attempts and once history; resume the [transfer sequence](teacher-edit-transfer.md#activation-agenda-and-restart-sequence) at its first unfinished gate. |
 | Coordination | d0t coordinates its queue and owners; direct user-directed work can proceed within its scope. Source or documentation changes alone do not establish runtime state. |
 

@@ -67,31 +67,48 @@ private comparisons. Neither publishes or runs imports/QC. A UUID, updated tab
 or READY alone is insufficient. A timed-out watcher may leave work active;
 inspect that request instead of queueing another.
 
-The login launch agent polls metadata and reads Canvas only for explicit
-requests. Closing a terminal does not stop it. From the stable checkout:
+The login launch agent polls metadata and reads Canvas for explicit requests.
+On the installed Mac, find its working directory and confirm the loaded command
+uses `--get-only` before running the CLI from that directory:
 
 ```sh
-.venv/bin/python scripts/sdm_gradebook_worker.py --get-only status
-.venv/bin/python scripts/sdm_gradebook_worker.py --get-only status --request-id REQUEST_UUID
 launchctl print "gui/$(id -u)/org.sdm.canvas-gradebook-refresh"
 ```
 
-Queue one request, then inspect that same operation:
+Submit one request. Use the UUID returned in either `QUEUED` or
+`ALREADY_QUEUED` for each progress check:
 
 ```sh
 .venv/bin/python scripts/sdm_gradebook_worker.py --get-only request
-.venv/bin/python scripts/sdm_gradebook_worker.py --get-only status
+.venv/bin/python scripts/sdm_gradebook_worker.py --get-only status --request-id REQUEST_UUID
 ```
 
-A request acknowledgement is not completion. A controller-enabled gradebook
-server can expose `request_gradebook_get_refresh` and
-`get_gradebook_get_refresh_status` when its local controller is available.
+CLI status reports the local journal state. To verify an existing request's
+receipt from the same directory, replace `REQUEST_UUID` below with its UUID.
+The Desktop watcher reads the local journal and validates the finalized
+receipt, both courses' EDIT preservation and zero Canvas writes.
+
+```sh
+.venv/bin/python -B - REQUEST_UUID <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "scripts")
+from sdm_gradebook_desktop import load_json, poll_refresh
+
+config = load_json(Path.home() / ".config/canvas-authoring/gradebook-worker.json")
+bindings = load_json(Path("config/sdm-gradebook-workbooks.json"))
+result = poll_refresh(Path(config["state_dir"]), bindings, sys.argv[1])
+print(json.dumps(result))
+PYTHON
+```
+
+A controller-enabled gradebook server can request and follow that same operation
+with `request_gradebook_get_refresh` and `get_gradebook_get_refresh_status`.
 The fixed [three-tool read-only profile](gradebook-read-only-profile.md) omits
-refresh coordination and does not load that controller. Use the installed
-worker CLI above or the separately qualified Sheet menu for that profile.
-Require the exact request's complete native VERIFIED receipt with
-`finalized: true`. Local journal status does not establish current worker
-liveness, and an unknown response never permits a blind repeat.
+those tools. Its operators can use the installed worker or qualified Sheet menu.
+If the watcher times out, retain the UUID and resume checking that operation.
 
 ### Local diagnostics without network or state changes
 
