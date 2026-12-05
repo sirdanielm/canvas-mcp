@@ -125,7 +125,7 @@ async def test_unqualified_materialization_stays_held(scenario: Any, case: str) 
         verify_get_only_output(before, after, [plan], store, {"core": binding})
 
 
-@pytest.mark.parametrize(("growth", "depth"), [(1, 5), (3, 5), (3, 1), (4, 3)])
+@pytest.mark.parametrize(("growth", "depth"), [(1, 5), (2, 1), (2, 5), (3, 5), (3, 1), (4, 3)])
 async def test_growth_materializes_complete_preimage_band(
     scenario: Any, growth: int, depth: int,
 ) -> None:
@@ -146,12 +146,32 @@ async def test_growth_materializes_complete_preimage_band(
     assert report["replay_authorized"] is False
 
 
-async def test_two_column_rule_still_requires_both_tail_rows(scenario: Any) -> None:
+@pytest.mark.parametrize("observed_depth", [1, 2, 3])
+async def test_two_column_long_anchor_preserves_only_the_historical_short_shape(
+    scenario: Any, observed_depth: int,
+) -> None:
     before, after, plan, store, binding = await materialized(
-        scenario, growth=2, tail_rows=(6,), observe_all_columns=True,
+        scenario, growth=2, tail_rows=tuple(range(6, 11)), observe_all_columns=True,
     )
-    with pytest.raises(GradebookError):
-        verify_get_only_output(before, after, [plan], store, {"core": binding})
+    state = native._state(after)
+    for row in range(6 + observed_depth, 11):
+        for column in (26, 27):
+            state["sheets"][1]["cells"].pop(f"{row}:{column}")
+    readback = raw_from_state(state)
+    report: dict[str, Any] = {}
+    if observed_depth == 2:
+        verify_get_only_output(
+            before, readback, [plan], store, {"core": binding}, postcondition_report=report,
+        )
+        differences = report["admitted_differences"]
+        assert {d["cell"] for d in differences} == {"AA7", "AA8", "AB7", "AB8"}
+        assert {d["rule"] for d in differences} == {"two-new-columns-four-blank-tail-styles-v1"}
+    else:
+        with pytest.raises(GradebookError, match="native readback differs"):
+            verify_get_only_output(
+                before, readback, [plan], store, {"core": binding}, postcondition_report=report,
+            )
+        assert report == {}
 
 
 async def test_long_single_column_tail_rejects_missing_middle_cell(scenario: Any) -> None:
@@ -186,20 +206,21 @@ async def test_long_anchor_preserves_the_historical_short_single_column_tail(
     }
 
 
+@pytest.mark.parametrize("growth", [2, 3])
 @pytest.mark.parametrize("change", [
     "missing_cell", "missing_row", "mismatched_anchor", "outside_tail",
-    "unplanned_value", "data_validation", "edit_format",
+    "unplanned_value", "new_note", "data_validation", "edit_format",
 ])
-async def test_wider_growth_rejects_partial_bands_and_unrelated_changes(scenario: Any, change: str) -> None:
+async def test_wider_growth_rejects_partial_bands_and_unrelated_changes(scenario: Any, change: str, growth: int) -> None:
     before, after, plan, store, binding = await materialized(
-        scenario, growth=3, tail_rows=tuple(range(6, 11)), observe_all_columns=True,
+        scenario, growth=growth, tail_rows=tuple(range(6, 11)), observe_all_columns=True,
     )
     state = native._state(after)
     cells = state["sheets"][1]["cells"]
     if change == "missing_cell":
         cells.pop("8:27")
     elif change == "missing_row":
-        for col in (26, 27, 28):
+        for col in range(26, 26 + growth):
             cells.pop(f"10:{col}")
     elif change == "mismatched_anchor":
         cells["6:27"] = copy.deepcopy(cells["7:27"])
@@ -207,6 +228,8 @@ async def test_wider_growth_rejects_partial_bands_and_unrelated_changes(scenario
         cells["11:26"] = copy.deepcopy(cells["10:26"])
     elif change == "unplanned_value":
         cells["10:27"]["userEnteredValue"] = {"formulaValue": "=1"}
+    elif change == "new_note":
+        cells["10:27"]["note"] = "Unexpected fictional note"
     elif change == "data_validation":
         cells["7:27"]["dataValidation"] = {"strict": True}
     elif change == "edit_format":
@@ -220,9 +243,9 @@ async def test_wider_growth_rejects_partial_bands_and_unrelated_changes(scenario
     assert report == {}
 
 
-@pytest.mark.parametrize("depth", [2, 5])
+@pytest.mark.parametrize(("growth", "depth"), [(1, 2), (1, 5), (2, 1), (2, 5)])
 async def test_worker_persists_exact_admitted_difference_report(
-    worker_scenario: Any, depth: int,
+    worker_scenario: Any, growth: int, depth: int,
 ) -> None:
     worker, google, source, request, _ = worker_scenario
     state = native._state(google.raw)
@@ -234,16 +257,19 @@ async def test_worker_persists_exact_admitted_difference_report(
     google.raw = updated
     original_before = copy.deepcopy(google.raw)
     assignments = source.records["12"]["assignments"]
-    for aid in range(23, 46):
+    for aid in range(23, 45 + growth):
         assignments.append({**assignments[0], "id": aid, "name": "Fictional expansion", "position": aid})
     original_send = google.send_preflighted_batch
 
     async def observed_materialization(requests: Any) -> Any:
         result = await original_send(requests)
         observed = native._state(google.raw)
-        observed["sheets"][1]["columnMetadata"]["26"] = {"pixelSize": 100}
-        for row in tail_rows:
-            observed["sheets"][1]["cells"][f"{row}:26"] = {"userEnteredFormat": copy.deepcopy(STYLE)}
+        for column in range(26, 26 + growth):
+            observed["sheets"][1]["columnMetadata"][str(column)] = {"pixelSize": 100}
+            for row in tail_rows:
+                observed["sheets"][1]["cells"][f"{row}:{column}"] = {
+                    "userEnteredFormat": copy.deepcopy(STYLE),
+                }
         after = raw_from_state(observed)
         after["developerMetadata"] = google.raw["developerMetadata"]
         google.raw = after
@@ -258,7 +284,7 @@ async def test_worker_persists_exact_admitted_difference_report(
     report = retained["native_postcondition"]
     assert report["contract"] == "GET_ONLY_MATERIALIZATION_V1"
     assert {item["cell"] for item in report["admitted_differences"]} == {
-        f"AA{row + 1}" for row in tail_rows
+        f"{column}{row + 1}" for row in tail_rows for column in ("AA", "AB")[:growth]
     }
     assert operation["payload"]["finalized"] is True
     assert report["before_fingerprint"] == native.fingerprint(original_before)
