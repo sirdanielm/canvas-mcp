@@ -366,8 +366,8 @@ def _new_column_blank_tail_styles(
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Check native blank-tail formatting against the preserved right edge.
 
-    Keep the historical short-tail contracts. A longer single-column tail
-    and wider growth require the entire contiguous preimage band to match.
+    Preserve the historical short-tail shapes. Other accepted formatting
+    must match the entire contiguous band in the saved preimage.
     """
     compared = copy.deepcopy(actual)
     admitted: list[dict[str, Any]] = []
@@ -386,13 +386,12 @@ def _new_column_blank_tail_styles(
         grid_rows = want["properties"]["gridProperties"]["rowCount"]
         short_end = min(body_end + 2, grid_rows)
         band_end = body_end
-        if growth != 2:
-            # Bound the candidate by the old right edge; observed formatting
-            # must never determine which cells can be admitted.
-            while band_end < grid_rows and prior["cells"].get(
-                f"{band_end}:{old_cols - 1}", {}
-            ).get("userEnteredFormat", {}).get("textFormat"):
-                band_end += 1
+        # Bound the candidate by the old right edge; observed formatting
+        # must never determine which cells can be admitted.
+        while band_end < grid_rows and prior["cells"].get(
+            f"{band_end}:{old_cols - 1}", {}
+        ).get("userEnteredFormat", {}).get("textFormat"):
+            band_end += 1
         band_count = growth * (band_end - body_end)
         if growth > 2 and band_count > len(got["cells"]):
             continue
@@ -438,16 +437,17 @@ def _new_column_blank_tail_styles(
                         },
                     )
                 )
-        if growth > 2 and len(pending) != band_count:
+        complete_band = len(pending) == band_count
+        if growth > 2 and not complete_band:
             continue
-        if growth > 2 or (
-            growth == 1 and band_end > short_end and len(pending) == band_count
-        ):
-            rule = "new-columns-complete-blank-tail-style-band-v1"
-        elif growth == 2:
+        if growth == 2 and (band_count == 4 or not complete_band):
+            # Preserve the established two-row result and receipt label.
+            pending = [item for item in pending if item[0] < short_end]
             if len(pending) != 4:
                 continue
             rule = "two-new-columns-four-blank-tail-styles-v1"
+        elif growth > 1 or (band_end > short_end and complete_band):
+            rule = "new-columns-complete-blank-tail-style-band-v1"
         else:
             # An incomplete band can only match the previously allowed first
             # two rows. The final comparison still checks every remaining cell.
