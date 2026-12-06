@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import math
 import re
+from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
@@ -467,12 +468,24 @@ def inspect_get_proposal_drift(
     bindings: dict[str, Any],
 ) -> dict[str, Any]:
     """Prove the GET result and isolate exactly one changed proposal tab."""
+    def annotations(raw: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "named_ranges": raw.get("namedRanges"),
+            "merges": {
+                sheet["properties"]["sheetId"]: sheet.get("merges")
+                for sheet in raw["sheets"]
+            },
+        }
+
     report: dict[str, Any] = {}
     verify_get_only_output(
         before, after, plans, store, bindings, postcondition_report=report,
         _inspect_proposal_drift=True,
     )
-    return report
+    annotations_digest = digest(annotations(before))
+    if digest(annotations(after)) != annotations_digest:
+        raise GradebookError("Proposal-drift recovery requires unchanged merges and named ranges.")
+    return {**report, "annotations_sha256": annotations_digest}
 
 
 def _proposal_drift(
@@ -501,12 +514,23 @@ def _proposal_drift(
     ):
         raise GradebookError("Proposal-drift recovery requires the same proposal tab and controls.")
     old_cells, new_cells = prior.get("cells", {}), current.get("cells", {})
-    count = sum(old_cells.get(k) != new_cells.get(k) for k in old_cells.keys() | new_cells.keys())
+    cell_fields: Counter[str] = Counter()
+    changed_cells = 0
+    for key in old_cells.keys() | new_cells.keys():
+        old_cell, new_cell = old_cells.get(key, {}), new_cells.get(key, {})
+        changed = [
+            field for field in old_cell.keys() | new_cell.keys()
+            if digest(old_cell.get(field)) != digest(new_cell.get(field))
+        ]
+        if changed:
+            changed_cells += 1
+            cell_fields.update(changed)
     return {
         "sheet_id": sid,
         "expected_tab_sha256": digest(prior),
         "observed_tab_sha256": digest(current),
-        "changed_cells": count,
+        "changed_cells": changed_cells,
+        "changed_cell_fields": dict(cell_fields),
         "changed_native_fields": sorted(
             key for key in prior.keys() | current.keys()
             if key != "cells" and prior.get(key) != current.get(key)

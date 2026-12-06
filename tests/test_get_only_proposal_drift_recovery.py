@@ -68,7 +68,7 @@ async def test_applied_recovery_preserves_proposals_and_unblocks_queue(scenario,
     assert len(google.grade_batches) == 2
 
 
-@pytest.mark.parametrize("change", ["proposal_after_review", "proposal_protection", "working", "missing_marker"])
+@pytest.mark.parametrize("change", ["proposal_after_review", "proposal_protection", "working", "edit_merge", "named_range", "missing_marker"])
 async def test_recovery_refuses_stale_or_protected_changes(scenario, change):
     worker, google, _, request_id, sid = await hold_on_proposal_change(scenario)
     review = await worker.reconcile_get_proposal_drift(request_id)
@@ -79,6 +79,11 @@ async def test_recovery_refuses_stale_or_protected_changes(scenario, change):
         tab["protectedRanges"].append({"protectedRangeId": 12345, "range": {"sheetId": sid}})
     elif change == "working":
         set_literal(google.raw, 2, 6, 3, 19)
+    elif change == "edit_merge":
+        tab = next(s for s in google.raw["sheets"] if s["properties"]["sheetId"] == 2)
+        tab["merges"] = [{"sheetId": 2, "startRowIndex": 6, "endRowIndex": 8}]
+    elif change == "named_range":
+        google.raw["namedRanges"] = [{"namedRangeId": "fictional", "name": "Fictional", "range": {"sheetId": 2}}]
     elif change == "missing_marker":
         applied_id = queue_metadata(google.raw)["applied"]["metadata_id"]
         google.raw["developerMetadata"] = [
