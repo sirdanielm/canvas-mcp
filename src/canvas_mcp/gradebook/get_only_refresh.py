@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import math
 import re
+from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
@@ -459,6 +460,84 @@ def _new_column_blank_tail_styles(
     return compared, admitted
 
 
+def inspect_get_proposal_drift(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    plans: Any,
+    store: Store,
+    bindings: dict[str, Any],
+) -> dict[str, Any]:
+    """Prove the GET result and isolate exactly one changed proposal tab."""
+    def annotations(raw: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "named_ranges": raw.get("namedRanges"),
+            "merges": {
+                sheet["properties"]["sheetId"]: sheet.get("merges")
+                for sheet in raw["sheets"]
+            },
+        }
+
+    report: dict[str, Any] = {}
+    verify_get_only_output(
+        before, after, plans, store, bindings, postcondition_report=report,
+        _inspect_proposal_drift=True,
+    )
+    annotations_digest = digest(annotations(before))
+    if digest(annotations(after)) != annotations_digest:
+        raise GradebookError("Proposal-drift recovery requires unchanged merges and named ranges.")
+    return {**report, "annotations_sha256": annotations_digest}
+
+
+def _proposal_drift(
+    expected: dict[str, Any], actual: dict[str, Any], bound_ids: set[int],
+) -> dict[str, Any]:
+    expected_sheets, actual_sheets = expected["sheets"], actual["sheets"]
+    if expected["spreadsheetId"] != actual["spreadsheetId"] or set(expected_sheets) != set(actual_sheets):
+        raise GradebookError("Proposal-drift recovery requires the original tab inventory.")
+    changed = [sid for sid in expected_sheets if digest(expected_sheets[sid]) != digest(actual_sheets[sid])]
+    if len(changed) != 1 or changed[0] in bound_ids:
+        raise GradebookError("Proposal-drift recovery requires exactly one changed reference tab.")
+    sid = changed[0]
+    prior, current = expected_sheets[sid], actual_sheets[sid]
+    old_properties = copy.deepcopy(prior["properties"])
+    new_properties = copy.deepcopy(current["properties"])
+    old_rows = old_properties["gridProperties"].pop("rowCount")
+    new_rows = new_properties["gridProperties"].pop("rowCount")
+    if (
+        old_properties["title"] != "Grader Proposals"
+        or old_properties != new_properties
+        or new_rows < old_rows
+        or prior.get("columnMetadata") != current.get("columnMetadata")
+        or digest(prior.get("protectedRanges")) != digest(current.get("protectedRanges"))
+        or digest(prior.get("conditionalFormats")) != digest(current.get("conditionalFormats"))
+        or digest(prior.get("basicFilter")) != digest(current.get("basicFilter"))
+    ):
+        raise GradebookError("Proposal-drift recovery requires the same proposal tab and controls.")
+    old_cells, new_cells = prior.get("cells", {}), current.get("cells", {})
+    cell_fields: Counter[str] = Counter()
+    changed_cells = 0
+    for key in old_cells.keys() | new_cells.keys():
+        old_cell, new_cell = old_cells.get(key, {}), new_cells.get(key, {})
+        changed = [
+            field for field in old_cell.keys() | new_cell.keys()
+            if digest(old_cell.get(field)) != digest(new_cell.get(field))
+        ]
+        if changed:
+            changed_cells += 1
+            cell_fields.update(changed)
+    return {
+        "sheet_id": sid,
+        "expected_tab_sha256": digest(prior),
+        "observed_tab_sha256": digest(current),
+        "changed_cells": changed_cells,
+        "changed_cell_fields": dict(cell_fields),
+        "changed_native_fields": sorted(
+            key for key in prior.keys() | current.keys()
+            if key != "cells" and prior.get(key) != current.get(key)
+        ),
+    }
+
+
 def verify_get_only_output(
     before: dict[str, Any],
     after: dict[str, Any],
@@ -467,6 +546,7 @@ def verify_get_only_output(
     bindings: dict[str, Any],
     *,
     postcondition_report: dict[str, Any] | None = None,
+    _inspect_proposal_drift: bool = False,
 ) -> None:
     """Verify complete GET observations and every preserved native field."""
     if postcondition_report is not None and (
@@ -520,9 +600,21 @@ def verify_get_only_output(
     compared, admitted = _new_column_blank_tail_styles(
         native._state(before), expected, actual, bindings
     )
-    if digest(native._comparable(expected, owned)) != digest(
-        native._comparable(compared, owned)
-    ):
+    wanted, observed = native._comparable(expected, owned), native._comparable(compared, owned)
+    if _inspect_proposal_drift:
+        bound_ids = {sid for binding in bindings.values() for sid in binding["sheets"].values()}
+        drift = _proposal_drift(wanted, observed, bound_ids)
+        if postcondition_report is None:
+            raise GradebookError("Proposal-drift inspection requires a report.")
+        postcondition_report.update(
+            contract="GET_ONLY_PROPOSAL_DRIFT_V1",
+            before_fingerprint=native.fingerprint(before),
+            after_fingerprint=native.fingerprint(after),
+            proposal_drift=drift,
+            inherited_style_cells=len(admitted),
+        )
+        return
+    if digest(wanted) != digest(observed):
         raise GradebookError(
             "GET refresh native readback differs; never replay writes."
         )

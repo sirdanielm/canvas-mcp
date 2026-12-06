@@ -13,6 +13,10 @@ READY before requesting work.
 
 ## Architecture and authority
 
+The Chemistry Sheet is the teacher's working gradebook. The separate private
+archive keeps the locally verified Canvas downloads and submission evidence.
+Its scheduled download and the Sheet refresh have separate completion receipts.
+
 An explicit request fixes both courses, workbook and operation identity. Complete
 Canvas capture and fresh native preflight precede one atomic Sheets grade-data
 batch. Complete readback and durable coordination cleanup establish completion.
@@ -230,6 +234,23 @@ the managed grade rows. The verified readback records a longer single-column
 band only when every row matches the contiguous right-edge formatting from
 the saved preimage. Unexpected cells, changes to grades or teacher fields,
 and changes to protections still hold the request.
+
+If an applied GET still matches both Canvas snapshots and the original EDIT
+and sync fields, the worker can inspect drift confined to `Grader Proposals`.
+It compares the whole workbook and returns a digest for the exact proposal-tab
+difference. Review the intervening changes before authorizing cleanup.
+
+```sh
+.venv/bin/python scripts/sdm_gradebook_worker.py --get-only reconcile-proposal-drift REQUEST_UUID
+.venv/bin/python scripts/sdm_gradebook_worker.py --get-only reconcile-proposal-drift REQUEST_UUID --confirm-digest REVIEW_DIGEST
+```
+
+The confirmation rechecks the saved batch, applied marker and exact workbook
+digest. Cleanup writes only queue metadata and leaves the proposal edits in
+place. The journal records `RECONCILED_APPLIED` after metadata readback. The
+Sheet menu shows `HELD` for that old request until the next refresh. The
+procedure preserves the original Canvas fetch time. Wait for READY, then
+request one fresh GET and require a finalized `VERIFIED` receipt.
 
 Only after inspecting and repairing an explicitly **pre-SENDING** hold may an
 authorized operator retire its exact queue records:

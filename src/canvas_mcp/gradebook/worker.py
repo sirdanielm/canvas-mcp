@@ -242,7 +242,7 @@ class RefreshJournal:
             return [
                 r[0]
                 for r in db.execute(
-                    "SELECT id FROM operations WHERE workbook=? AND status NOT IN ('VERIFIED','RELEASED')",
+                    "SELECT id FROM operations WHERE workbook=? AND status NOT IN ('VERIFIED','RELEASED','RECONCILED_APPLIED')",
                     (self.workbook_id,),
                 )
             ]
@@ -295,10 +295,11 @@ class RefreshJournal:
             "PREPARED": {"PREPARED", "SENDING", "HELD"},
             "SENDING": {"VERIFYING", "UNCERTAIN"},
             "VERIFYING": {"VERIFIED", "UNCERTAIN"},
-            "UNCERTAIN": {"VERIFYING", "UNCERTAIN"},
+            "UNCERTAIN": {"VERIFYING", "UNCERTAIN", "RECONCILED_APPLIED"},
             "HELD": {"HELD", "RELEASED"},
             "VERIFIED": {"VERIFIED"},
             "RELEASED": set(),
+            "RECONCILED_APPLIED": set(),
         }
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -542,8 +543,8 @@ class RefreshWorker:
             request = request_entry["value"]
             validate_request(request, self.workbook_id, fresh=False)
             op = self.journal.get(request["id"])
-            if op is not None and op["status"] == "RELEASED":
-                raise GradebookError("Released refresh request arrived late; reconciliation is required.")
+            if op is not None and op["status"] in {"RELEASED", "RECONCILED_APPLIED"}:
+                raise GradebookError("Retired refresh request arrived late; reconciliation is required.")
             if (
                 request["action"] == GET_ACTION and not self.get_only
                 and (op is None or op["status"] == "CLAIMING")
@@ -765,6 +766,8 @@ class RefreshWorker:
 
         if not op or "manifest_id" not in op["payload"]:
             raise GradebookError("Refresh reconciliation artifact is unavailable.")
+        if "proposal_recovery" in op["payload"]:
+            raise GradebookError("Proposal-drift recovery requires its original reconciliation command.")
         manifest = self.store.load("refresh", op["payload"]["manifest_id"])
         mode = self._operation_mode(op)
         get_only_mode = mode == "GET_ONLY"
@@ -1040,3 +1043,125 @@ class RefreshWorker:
                     "Only a previously attempted refresh can be reconciled."
                 )
             return await self._reconcile(op)
+
+
+    async def reconcile_get_proposal_drift(
+        self, request_id: str, confirmation: str | None = None,
+    ) -> dict[str, Any]:
+        """Review or resolve one applied GET while retaining independently reviewed drift."""
+        from .get_only_refresh import inspect_get_proposal_drift
+
+        with self.journal.exclusive():
+            op = self.journal.get(request_id)
+            if (
+                not self.get_only
+                or op is None
+                or self._operation_mode(op) != "GET_ONLY"
+                or op["payload"].get("request", {}).get("action") != GET_ACTION
+                or op["status"] not in {"UNCERTAIN", "RECONCILED_APPLIED"}
+            ):
+                raise GradebookError("Proposal-drift recovery requires a previously held GET-only send.")
+            payload = op["payload"]
+            intent = payload.get("proposal_recovery")
+            if intent is not None:
+                return await self._finish_proposal_recovery(op, intent, confirmation)
+            if op["status"] != "UNCERTAIN" or payload.get("failure_code") != "readback_differs":
+                raise GradebookError("Proposal-drift recovery requires a native readback hold.")
+            manifest_id = payload["manifest_id"]
+            manifest = self.store.load("refresh", manifest_id)
+            batch = manifest["batch_update"]
+            marker = {
+                "v": 1,
+                "id": request_id,
+                "workbook_id": self.workbook_id,
+                "binding_digest": digest(self.bindings),
+            }
+            plans = manifest["plans"]
+            expected_batch = [
+                request for plan in plans.values() for request in plan["batch_update"]["requests"]
+            ] + [metadata_create("applied", marker)]
+            if (
+                digest(batch) != payload["batch_digest"]
+                or digest(batch) != digest(expected_batch)
+                or manifest["binding_digest"] != marker["binding_digest"]
+                or manifest["request"] != payload["request"]
+            ):
+                raise GradebookError("Proposal-drift recovery batch provenance differs.")
+            after = await self.google.read_workbook()
+            entries = queue_metadata(after)
+            self._own_markers(entries, op)
+            if entries.get("applied", {}).get("value") != marker:
+                raise GradebookError("Proposal-drift recovery requires the applied marker.")
+            report = inspect_get_proposal_drift(
+                manifest["before"], after, plans, self.store, self.bindings,
+            )
+            proof = {
+                "outcome": "RECONCILED_APPLIED",
+                "full_workbook_verified": False,
+                "request_id": request_id,
+                "manifest_id": manifest_id,
+                "applied_marker_sha256": digest(marker),
+                "report": report,
+                "canvas_writes": 0,
+                "grade_writes": 0,
+            }
+            approval_digest = digest(proof)
+            if confirmation is None:
+                return {"state": "REVIEW_REQUIRED", "approval_digest": approval_digest, **proof}
+            if confirmation != approval_digest:
+                raise GradebookError("Proposal-drift review differs from the current workbook.")
+            if await self._metadata() != entries:
+                raise GradebookError("Proposal-drift recovery queue changed after readback.")
+            receipt_id, _ = self.store.save("receipt", proof)
+            if receipt_id != approval_digest:
+                raise GradebookError("Proposal-drift review receipt identity differs.")
+            # HELD remains readable by the installed Sheet menu. This is a
+            # separate terminal reconciliation locally, never a VERIFIED GET.
+            status = {
+                "v": 1,
+                "id": request_id,
+                "workbook_id": self.workbook_id,
+                "state": "HELD",
+                "resolution": "APPLIED_WITH_PROPOSAL_DRIFT",
+                "updated_at": stamp(),
+            }
+            intent = {"receipt_id": receipt_id, "status": status}
+            op = self.journal.update(request_id, "UNCERTAIN", proposal_recovery=intent)
+            cleanup = [
+                (metadata_update if "status" in entries else metadata_create)("status", status),
+                *(metadata_delete(entries[k]["metadata_id"]) for k in ("request", "claim", "applied")),
+            ]
+            try:
+                await self.google.batch(cleanup)
+            except Exception:
+                # Re-read the coordination metadata to recognize a committed
+                # cleanup with a lost response. Never send cleanup twice.
+                pass
+            return await self._finish_proposal_recovery(op, intent, confirmation)
+
+    async def _finish_proposal_recovery(
+        self, op: dict[str, Any], intent: dict[str, Any], confirmation: str | None,
+    ) -> dict[str, Any]:
+        receipt_id = intent["receipt_id"]
+        if confirmation != receipt_id:
+            raise GradebookError("Use the original review digest to read back proposal-drift recovery.")
+        proof = self.store.load("receipt", receipt_id)
+        request_id = op["id"]
+        if proof["request_id"] != request_id or proof["manifest_id"] != op["payload"]["manifest_id"]:
+            raise GradebookError("Proposal-drift recovery receipt identity differs.")
+        if op["status"] != "RECONCILED_APPLIED":
+            entries = await self._metadata()
+            if (
+                any(k in entries for k in ("request", "claim", "applied"))
+                or entries.get("status", {}).get("value") != intent["status"]
+            ):
+                raise GradebookError("Proposal-drift cleanup is unconfirmed. Retain the original request.")
+            self.journal.update(request_id, "RECONCILED_APPLIED", finalized=True)
+        return {
+            "state": "RECONCILED_APPLIED",
+            "request_id": request_id,
+            "receipt_id": receipt_id,
+            "full_workbook_verified": False,
+            "canvas_writes": 0,
+            "grade_writes": 0,
+        }

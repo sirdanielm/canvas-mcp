@@ -56,6 +56,7 @@ STATES = frozenset(
         "UNCERTAIN",
         "HELD",
         "RELEASED",
+        "RECONCILED_APPLIED",
         "UNKNOWN",
     }
 )
@@ -585,7 +586,7 @@ def inspect_journal(
                 query += " AND id=?"
                 parameters += (request_id,)
             else:
-                query += " AND status NOT IN ('VERIFIED','RELEASED')"
+                query += " AND status NOT IN ('VERIFIED','RELEASED','RECONCILED_APPLIED')"
             rows = db.execute(
                 query + " ORDER BY updated DESC LIMIT 1001", parameters
             ).fetchall()
@@ -600,7 +601,7 @@ def inspect_journal(
                     )
                 if request_id and request_id != rid:
                     raise ValueError("Diagnostic journal request identity differs.")
-                if not request_id and status in {"VERIFIED", "RELEASED"}:
+                if not request_id and status in {"VERIFIED", "RELEASED", "RECONCILED_APPLIED"}:
                     continue
                 value = json.loads(payload)
                 code = value.get("failure_code")
@@ -645,7 +646,7 @@ def inspect_journal(
     states = Counter(item["state"] for item in result["requests"])
     result.update(
         unresolved=sum(
-            n for s, n in states.items() if s not in {"VERIFIED", "RELEASED"}
+            n for s, n in states.items() if s not in {"VERIFIED", "RELEASED", "RECONCILED_APPLIED"}
         ),
         states=dict(states),
     )
@@ -663,6 +664,7 @@ def inspect_journal(
                 "VERIFYING",
                 "VERIFIED",
                 "RELEASED",
+                "RECONCILED_APPLIED",
             }
             else "IN_PROGRESS"
             if result["unresolved"]
