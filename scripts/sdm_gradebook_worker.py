@@ -365,7 +365,7 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
         return local_status(config, bound, args.request_id)
     if args.command == "request" and not args.get_only:
         raise GradebookError("Requesting a fresh mirror requires --get-only.")
-    if args.command in {"reconcile", "release-held"}:
+    if args.command in {"reconcile", "release-held", "reconcile-proposal-drift"}:
         _request_id(args.request_id)
     if args.command == "release-held" and not args.confirm:
         raise GradebookError("Releasing a held queue request requires --confirm.")
@@ -424,6 +424,10 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
             return {"state": "STOPPED"}
         if args.command == "reconcile":
             return dict(await worker.reconcile(args.request_id))
+        if args.command == "reconcile-proposal-drift":
+            return dict(await worker.reconcile_get_proposal_drift(
+                args.request_id, args.confirm_digest,
+            ))
         if args.command == "release-held":
             return dict(await worker.release_held(args.request_id))
         raise GradebookError("Unsupported worker command.")
@@ -473,6 +477,12 @@ def parser() -> argparse.ArgumentParser:
         help="Read back an existing uncertain operation; never resend grade data",
     )
     reconcile.add_argument("request_id")
+    proposal = commands.add_parser(
+        "reconcile-proposal-drift",
+        help="Review or close an applied GET with only later proposal-tab differences",
+    )
+    proposal.add_argument("request_id")
+    proposal.add_argument("--confirm-digest")
     release = commands.add_parser(
         "release-held",
         help="Explicitly release a pre-send hold; never uncertain writes",
