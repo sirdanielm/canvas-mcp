@@ -305,13 +305,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("packet", type=Path)
     args = parser.parse_args(argv)
     try:
-        fd = os.open(args.packet, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        # Do not substitute a path check followed by open: the same descriptor
+        # must enforce no-follow and verify owner-only permissions.
+        nofollow = getattr(os, "O_NOFOLLOW", None)
+        nonblock = getattr(os, "O_NONBLOCK", None)
+        getuid = getattr(os, "getuid", None)
+        if not nofollow or not nonblock or getuid is None:
+            raise InvalidPacket("Owner-only packet opening is unavailable.")
+        fd = os.open(args.packet, os.O_RDONLY | nofollow | nonblock)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
             if (
                 not stat.S_ISREG(info.st_mode)
                 or info.st_mode & 0o077
-                or info.st_uid != os.getuid()
+                or info.st_uid != getuid()
             ):
                 raise InvalidPacket("Use an owner-only regular file.")
             content = stream.read(4 * 1024 * 1024 + 1)

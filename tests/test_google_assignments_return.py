@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -285,12 +286,16 @@ def test_acknowledgement_is_not_synthesized_from_a_grade() -> None:
         evaluate(value)
 
 
+@pytest.mark.skipif(
+    not all(getattr(os, name, None) for name in ("O_NOFOLLOW", "O_NONBLOCK", "getuid")),
+    reason="requires POSIX owner-only file flags",
+)
 def test_cli_reports_only_codes_and_rejects_nonprivate_input(
     tmp_path: Path, capsys: Any
 ) -> None:
     value = packet(phase="RETURN_ACKNOWLEDGED", result=True)
     path = tmp_path / "private-packet.json"
-    path.write_text(json.dumps(value))
+    path.write_text(json.dumps(value), encoding="utf-8")
     path.chmod(0o644)
     assert main([str(path)]) == 2
     assert "INVALID_INPUT_NO_ACTION" in capsys.readouterr().out
@@ -306,6 +311,16 @@ def test_cli_reports_only_codes_and_rejects_nonprivate_input(
     link.symlink_to(path)
     assert main([str(link)]) == 2
     assert "INVALID_INPUT_NO_ACTION" in capsys.readouterr().out
+
+
+def test_cli_fails_closed_without_nofollow(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "private-packet.json"
+    path.write_text(json.dumps(packet()), encoding="utf-8")
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    assert main([str(path)]) == 2
+    assert json.loads(capsys.readouterr().out)["disposition"] == "INVALID_INPUT_NO_ACTION"
 
 
 def test_reconfigured_placement_cannot_route_around_an_uncertain_send() -> None:

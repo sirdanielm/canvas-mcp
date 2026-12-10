@@ -65,6 +65,10 @@ From this checkout, use an existing test/operational Python environment:
 PYTHONPATH=src python -m canvas_mcp.gradebook.google_assignments_return "$PRIVATE_RETURN_PACKET"
 ```
 
+The evidence-file reader requires operating-system support for no-follow,
+nonblocking open and ownership checks. Unsupported platforms fail closed
+with `INVALID_INPUT_NO_ACTION`.
+
 This emits only three fixed-code fields: `disposition`, `provider`, and
 `canvas`. It does not collect or authenticate private evidence, lock the
 case, create approval, operate the browser, send, or update a workbook. The
