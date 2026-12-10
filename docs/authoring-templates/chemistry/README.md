@@ -22,3 +22,7 @@ to select the target and the applicable authoring profile.
 
 The template supplies the body layout and embedded rubric. The assignment
 package supplies the scoring policy, submission route, and resource versions.
+
+Before handoff, verify the [formative sizing and section due-date
+rules](../../sdm-canvas-authoring-workflow.md#formative-sizing-and-section-due-dates)
+against the assigned work.
