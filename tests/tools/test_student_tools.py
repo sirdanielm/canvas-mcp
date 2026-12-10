@@ -184,9 +184,8 @@ class TestStudentToolsDatetimeComparison:
             assert "error" not in result.lower()
 
     @pytest.mark.asyncio
-    async def test_get_my_submission_status_overdue_comparison(self):
-        """Test that overdue detection works with timezone-aware dates."""
-        # Create a past date to test overdue detection
+    async def test_get_my_submission_status_missing_with_timezone_aware_date(self):
+        """Canvas-flagged missing work is displayed with timezone-aware dates."""
         past_date = (datetime.now(UTC) - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         mock_assignments = [
@@ -210,8 +209,7 @@ class TestStudentToolsDatetimeComparison:
 
             result = await get_my_submission_status(course_identifier="TEST-101")
 
-            # Should complete without datetime comparison errors and mark as overdue
-            assert "OVERDUE" in result
+            assert "Status: MISSING" in result
             assert "error" not in result.lower()
 
     @pytest.mark.asyncio
@@ -245,10 +243,13 @@ class TestStudentToolsDatetimeComparison:
             get_my_submission_status = get_student_tool_function('get_my_submission_status')
             result = await get_my_submission_status(course_identifier="TEST-101")
 
-            midterm, report = result.split("Paper Midterm")[1].split("Work Term Report")
-            assert "Status: NOT SUBMITTED" in midterm
-            assert "OVERDUE" not in midterm
-            assert "Status: OVERDUE" in report
+            missing_section, no_submission_section = result.split("No Canvas Submission Recorded")
+            assert "Work Term Report" in missing_section
+            assert "Status: MISSING" in missing_section
+            assert "Paper Midterm" in no_submission_section
+            assert "Status: GRADED" in no_submission_section
+            assert "NOT SUBMITTED" not in no_submission_section
+            assert "OVERDUE" not in no_submission_section
 
     @pytest.mark.asyncio
     async def test_get_my_submission_status_separates_external_tools_from_missing(self):
@@ -278,6 +279,166 @@ class TestStudentToolsDatetimeComparison:
             assert "Canvas does not report external-tool submission state" in result
             assert "Missing Submissions" not in result
             assert "OVERDUE" not in result
+
+    @pytest.mark.asyncio
+    async def test_get_my_submission_status_keeps_non_missing_out_of_missing_bucket(self):
+        """Only Canvas-flagged-missing work counts under "Missing Submissions".
+
+        A graded on_paper midterm and an excused essay both carry
+        `missing: false`. PR #390 moved external-tool items out of this bucket
+        for the same reason, and PR #423 left the graded case behind, calling
+        it a separate issue. The heading and its count cover flagged-missing
+        work only.
+        """
+        past_date = (datetime.now(UTC) - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        mock_assignments = [
+            {
+                "id": 1,
+                "name": "Paper Midterm",
+                "due_at": past_date,
+                "submission_types": ["on_paper"],
+                "submission": {"workflow_state": "graded", "score": 23.0, "missing": False},
+            },
+            {
+                "id": 2,
+                "name": "Excused Essay",
+                "due_at": past_date,
+                "submission_types": ["online_upload"],
+                "submission": {"workflow_state": "unsubmitted", "excused": True, "missing": False},
+            },
+            {
+                "id": 3,
+                "name": "Work Term Report",
+                "due_at": past_date,
+                "submission_types": ["online_upload"],
+                "submission": {"workflow_state": "unsubmitted", "missing": True},
+            },
+        ]
+
+        with patch('canvas_mcp.tools.student_tools.fetch_all_paginated_results', new_callable=AsyncMock) as mock_fetch, \
+             patch('canvas_mcp.tools.student_tools.get_course_id', new_callable=AsyncMock) as mock_course_id, \
+             patch('canvas_mcp.tools.student_tools.get_course_code', new_callable=AsyncMock) as mock_course_code:
+            mock_fetch.return_value = mock_assignments
+            mock_course_id.return_value = "12345"
+            mock_course_code.return_value = "TEST-101"
+
+            get_my_submission_status = get_student_tool_function('get_my_submission_status')
+            result = await get_my_submission_status(course_identifier="TEST-101")
+
+        missing_section, no_submission_section = result.split("No Canvas Submission Recorded")
+        assert "⚠️  Missing Submissions (1):" in result
+        assert "Work Term Report" in missing_section
+        assert "Status: MISSING" in missing_section
+        assert "Paper Midterm" not in missing_section
+        assert "Excused Essay" not in missing_section
+
+        assert "No Canvas Submission Recorded (2):" in result
+        midterm, essay = no_submission_section.split("Excused Essay")
+        assert "Paper Midterm" in midterm
+        assert "Status: GRADED" in midterm
+        assert "Status: EXCUSED" in essay
+        assert "NOT SUBMITTED" not in no_submission_section
+        assert "OVERDUE" not in no_submission_section
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("submission_types", "submission", "due_at", "section", "status"),
+        [
+            (None, {"workflow_state": "unsubmitted", "missing": False},
+             None, "No Canvas Submission Recorded", "NOT SUBMITTED"),
+            (None, {"workflow_state": "unsubmitted", "missing": True},
+             None, "Missing Submissions", "MISSING"),
+            (None, {"workflow_state": "graded", "score": 0.0, "missing": False},
+             None, "No Canvas Submission Recorded", "GRADED"),
+            (["online_upload"], {"workflow_state": "unsubmitted", "excused": True, "missing": True},
+             None, "No Canvas Submission Recorded", "EXCUSED"),
+            (None, {"workflow_state": "unsubmitted", "excused": True, "missing": True},
+             None, "No Canvas Submission Recorded", "EXCUSED"),
+            (["on_paper"], {"workflow_state": "graded", "score": 0.0, "missing": False},
+             "2020-01-01T00:00:00Z", "No Canvas Submission Recorded", "GRADED"),
+            (["online_upload"], {"workflow_state": "graded", "score": 0.0, "missing": False},
+             None, "No Canvas Submission Recorded", "GRADED"),
+            (["online_upload"], {"workflow_state": "graded", "excused": True, "missing": False},
+             "2020-01-01T00:00:00Z", "No Canvas Submission Recorded", "EXCUSED"),
+            (["on_paper"], {"workflow_state": "unsubmitted", "missing": False},
+             "2099-01-01T00:00:00Z", "No Canvas Submission Recorded", "NO ONLINE SUBMISSION REQUIRED"),
+            (["none"], {"workflow_state": "unsubmitted", "missing": False},
+             None, "No Canvas Submission Recorded", "NO ONLINE SUBMISSION REQUIRED"),
+            (["online_upload"], {"workflow_state": "unsubmitted", "missing": False},
+             "2099-01-01T00:00:00Z", "No Canvas Submission Recorded", "NOT SUBMITTED"),
+            (["online_upload"], {"workflow_state": "unsubmitted", "missing": False},
+             "2020-01-01T00:00:00Z", "No Canvas Submission Recorded", "NOT SUBMITTED"),
+            (["online_upload"], None,
+             None, "No Canvas Submission Recorded", "NOT SUBMITTED"),
+            (["online_upload"], {"workflow_state": "graded", "score": 0.0, "missing": True},
+             "2020-01-01T00:00:00Z", "Missing Submissions", "MISSING"),
+            (["online_upload"], {"workflow_state": "unsubmitted", "missing": True},
+             "2099-01-01T00:00:00Z", "Missing Submissions", "MISSING"),
+            (["online_upload"], {"workflow_state": "submitted", "missing": True,
+                                 "submitted_at": "2020-01-01T00:00:00Z"},
+             None, "Missing Submissions", "MISSING"),
+            (["external_tool"], {"workflow_state": "graded", "score": 10.0, "missing": True},
+             "2020-01-01T00:00:00Z", "External-tool assignments",
+             "Canvas does not report external-tool submission state"),
+            (["external_tool"], {"workflow_state": "submitted", "missing": False,
+                                 "submitted_at": "2020-01-01T00:00:00Z"},
+             "2020-01-01T00:00:00Z", "Submitted", None),
+        ],
+    )
+    async def test_get_my_submission_status_distinguishes_canvas_states(
+        self, submission_types, submission, due_at, section, status,
+    ):
+        """No timestamp alone establishes neither missing work nor an outstanding obligation."""
+        assignment = {
+            "id": 1, "name": "State example", "due_at": due_at,
+            "submission_types": submission_types, "submission": submission,
+        }
+        with patch('canvas_mcp.tools.student_tools.fetch_all_paginated_results', new_callable=AsyncMock) as fetch, \
+             patch('canvas_mcp.tools.student_tools.get_course_id', new_callable=AsyncMock, return_value="12345"), \
+             patch('canvas_mcp.tools.student_tools.get_course_code', new_callable=AsyncMock, return_value="TEST-101"):
+            fetch.return_value = [assignment]
+            tool = get_student_tool_function('get_my_submission_status')
+            result = await tool(course_identifier="TEST-101")
+
+        assert f"{section} (1):" in result
+        assert result.count("State example") == 1
+        if status:
+            assert f"Status: {status}\n" in result
+        for other in ("Missing Submissions", "No Canvas Submission Recorded", "External-tool assignments"):
+            if other != section:
+                assert other not in result
+        assert "OVERDUE" not in result
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("course_identifier", ["TEST-101", None])
+    @pytest.mark.parametrize("type_state", ["null", "absent", "empty"])
+    async def test_submission_status_unknown_types_preserve_neighbor_results(
+        self, course_identifier, type_state,
+    ):
+        """Unknown type metadata does not abort either course query or imply no upload is needed."""
+        assignments = [
+            {"id": 1, "name": "Unknown type example", "submission": {"missing": False}},
+            {"id": 2, "name": "Submitted neighbor", "submission_types": ["online_upload"],
+             "submission": {"submitted_at": "2020-01-01T00:00:00Z", "missing": False}},
+        ]
+        if type_state != "absent":
+            assignments[0]["submission_types"] = None if type_state == "null" else []
+        with patch('canvas_mcp.tools.student_tools.fetch_all_paginated_results', new_callable=AsyncMock) as fetch, \
+             patch('canvas_mcp.tools.student_tools.get_course_id', new_callable=AsyncMock, return_value="12345"), \
+             patch('canvas_mcp.tools.student_tools.get_course_code', new_callable=AsyncMock, return_value="TEST-101"):
+            if course_identifier is None:
+                fetch.side_effect = [[{"id": 12345, "course_code": "TEST-101"}], assignments]
+            else:
+                fetch.return_value = assignments
+            tool = get_student_tool_function('get_my_submission_status')
+            result = await tool(course_identifier=course_identifier)
+        assert result.count("Unknown type example") == 1
+        assert result.count("Submitted neighbor") == 1
+        assert "No Canvas Submission Recorded (1):" in result
+        assert "Status: NOT SUBMITTED" in result
+        assert "Submitted (1):" in result
+        assert "NO ONLINE SUBMISSION REQUIRED" not in result
+        assert "Missing Submissions" not in result
 
     @pytest.mark.asyncio
     async def test_get_my_upcoming_assignments_with_no_due_date(self):
@@ -437,6 +598,105 @@ class TestUpcomingAssignmentsHonorRange:
 
         assert "Error fetching upcoming assignments" in result
         assert "planner unavailable" in result
+
+
+class TestUpcomingAssignmentsSubmissionStates:
+    """The Planner payload's ``submissions`` object carries more than the
+    ``submitted`` flag: an item the student was excused from, or one already
+    graded without a Canvas submission (in-class / on-paper work), arrives
+    with ``submitted: false`` plus ``excused`` / ``graded``. Reporting those
+    as "❌ Not Submitted" tells the student they owe work they do not owe.
+    ``get_my_submission_status`` already distinguishes these states; the
+    upcoming view must not collapse them.
+    """
+
+    def _item(self, title, submissions):
+        soon = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {
+            "plannable_type": "assignment",
+            "course_id": 101,
+            "plannable": {"id": 9, "title": title, "due_at": soon},
+            "plannable_date": soon,
+            "submissions": submissions,
+        }
+
+    async def _run(self, items):
+        with patch('canvas_mcp.tools.student_tools.fetch_all_paginated_results', new_callable=AsyncMock) as mock_fetch, \
+             patch('canvas_mcp.tools.student_tools.get_course_code', new_callable=AsyncMock) as mock_course:
+            mock_fetch.return_value = items
+            mock_course.return_value = "TEST-101"
+
+            tool = get_student_tool_function('get_my_upcoming_assignments')
+            return await tool(days=7)
+
+    @pytest.mark.asyncio
+    async def test_excused_item_is_reported_as_excused(self):
+        result = await self._run([
+            self._item("Lab Quiz 5", {"submitted": False, "excused": True}),
+        ])
+
+        assert "Lab Quiz 5" in result
+        assert "Status: ⏭️ Excused" in result
+        assert "Not Submitted" not in result
+
+    @pytest.mark.asyncio
+    async def test_graded_item_is_reported_as_graded(self):
+        result = await self._run([
+            self._item("In-Class Worksheet", {"submitted": False, "graded": True}),
+        ])
+
+        assert "In-Class Worksheet" in result
+        assert "Status: ✅ Graded" in result
+        assert "Not Submitted" not in result
+
+    @pytest.mark.asyncio
+    async def test_excused_takes_precedence_over_graded(self):
+        """An excused submission can also carry the graded flag; the
+        explanation the student needs is the excuse, not the grade state.
+
+        Assertions target the status line, not the bare word: the item
+        title is printed in the same output, so a title containing
+        "Excused" would satisfy a bare-word assertion even if the status
+        itself were wrong."""
+        result = await self._run([
+            self._item("Pop Quiz", {"submitted": False, "excused": True, "graded": True}),
+        ])
+
+        assert "Status: ⏭️ Excused" in result
+        assert "Status: ✅ Graded" not in result
+        assert "Not Submitted" not in result
+
+    @pytest.mark.asyncio
+    async def test_missing_flag_wins_over_graded(self):
+        """Canvas can mark unsubmitted work both graded and missing (an
+        instructor enters a zero and sets the missing status). A grade does
+        not mean the work is no longer owed, so the explicit missing flag
+        must not be hidden behind a green "Graded" label. This matches
+        ``get_my_submission_status``, which trusts the same flag."""
+        result = await self._run([
+            self._item("Reading Response", {"submitted": False, "graded": True, "missing": True}),
+        ])
+
+        assert "Status: ⚠️ Missing" in result
+        assert "Status: ✅ Graded" not in result
+
+    @pytest.mark.asyncio
+    async def test_plain_unsubmitted_item_is_still_not_submitted(self):
+        result = await self._run([
+            self._item("Undone Homework", {"submitted": False, "excused": False, "graded": False}),
+        ])
+
+        assert "Undone Homework" in result
+        assert "Status: ❌ Not Submitted" in result
+
+    @pytest.mark.asyncio
+    async def test_submitted_item_is_still_submitted(self):
+        result = await self._run([
+            self._item("Turned In Essay", {"submitted": True, "graded": True}),
+        ])
+
+        assert "Turned In Essay" in result
+        assert "Status: ✅ Submitted" in result
 
 
 class TestGetMyPeerReviewsTodo:

@@ -45,6 +45,22 @@ For immutable local course-content snapshots and comparisons, use the separate
 [course mirror CLI](course-mirror.md). For gradebook refreshes, use the separate
 [gradebook workflow](sdm-gradebook-workflow.md).
 
+## Choose the authoring profile
+
+Check the loaded tool list and operator scope before choosing a route. These
+opt-in profiles are separate from the connection described above. Merged
+source does not establish that a profile is installed or enabled.
+
+- [Prepared draft content](draft-content-foundation.md) creates or updates
+  ordinary draft assignments and places supported draft items in an unpublished
+  module. It does not publish or set section-specific due dates. Do not replace
+  a required section date with a common date.
+- [Scoped module authoring](module-authoring-profile.md) can add or edit
+  supported unpublished items in either a published or an unpublished module
+  without changing the parent's visibility. Its optional container publisher
+  has separate operator admission and a required action-time confirmation. It
+  refuses draft children and unknown visibility.
+
 ## Assignment workflow
 
 ### New drafts
@@ -105,6 +121,26 @@ authorization/readback. Printed forms, keys and private registration evidence
 remain outside this public documentation; a retained version does not prove
 which form a student received.
 
+## Formative sizing and section due dates
+
+Check the current syllabus and course plan before drafting. Where the chemistry
+profile uses a 5–40-point formative scale, 40 is the per-assignment ceiling,
+not a target and not a cap for summative assessments. When Advanced has
+appreciably more work, typical Core/Advanced splits are 30/40 for larger
+assignments and 20/30 for smaller ones. Lighter practice can use lower totals.
+
+Before preview, match each Canvas assignment maximum to the sum of its embedded
+rubric. Map any larger worksheet raw scale explicitly to the Canvas scale while
+preserving approved criteria and track requirements. This is an authoring rule,
+not permission to clamp grades or retroactively edit published work.
+
+Use the due date approved for each section. When the chemistry course plan uses
+the first assigned date as the due date, take it from the section's calendar
+entry for the initial assignment. Bind real section identifiers, honor the course
+time zone, and preserve unrelated availability and publication. If an assigned
+date cannot be verified, hold the date for review rather than guessing or giving
+all sections the same date.
+
 ## Description formatting
 
 Daniel's October 20–21, 2026 assignment-format preference follows 2.4a: do not
@@ -115,15 +151,29 @@ with a total. Ground item numbering and approved scoring in the current workshee
 and match the total to live assignment points. Preserve separate Core and
 Advanced requirements; never invent worksheet links or point allocations.
 
-Place submission guidance above the embedded rubric. For worksheets and simulations, use:
+Place submission guidance above the embedded rubric. Match the banner to the
+assignment's actual submission route. For worksheet pages submitted as images
+through a Google Assignments new-window launch, use the
+[worksheet image banner](authoring-templates/chemistry/worksheet-images-banner.txt)
+as a separate highlighted paragraph before the learning intention. For other
+worksheets and simulations launched through an External Tool, use:
 
 > **SUBMIT your work BELOW (scroll down → click "Load [Assignment] in a new window")**
 
-For video activities, use:
+For video activities launched through an External Tool, use:
 
 > **Open the video BELOW (scroll down → click "Load [Assignment] in a new window")**
 
-Always include the final closing parenthesis. Use the existing yellow highlight and underline styling from the live course.
+Keep the closing parenthesis in these External Tool examples. For native file
+uploads, text entry or paper hand-in, describe the corresponding submission
+action. Apply the yellow highlight and underline styling to the banner.
+
+Before publishing an item or replacing a published link, verify each student
+resource under the approved audience and school's sharing policy. Use link-viewer
+access with discoverability off only if it is approved for that exact student-facing
+worksheet or deck; record any policy restriction rather than widening access. Check the
+exact file and keep teacher keys, presenter notes, completed work and folders
+within their existing access boundaries.
 
 ## Embedded rubric policy
 
@@ -144,9 +194,18 @@ Current visual standard:
 | Cell padding | `8px` |
 | Total row | `#f2f2f2` |
 
+Use the [Chemistry assignment body and rubric template](authoring-templates/chemistry/README.md)
+for an editable starting layout. Keep the approved worksheet, criteria, scoring
+guidance, and actual Canvas maximum bound to each assignment.
+
 ## Module workflow
 
 Canvas can propagate publication when a populated module is published. This was observed during the Unit 2 rollout. A successful API response is not proof that linked assignments kept their intended state.
+
+The sequence below does not expand the
+[scoped module publication contract](module-authoring-profile.md#publication-is-a-separate-effect).
+That route cannot publish a container holding a draft child. Do not switch
+profiles to bypass a hold.
 
 Use this sequence:
 
@@ -193,7 +252,8 @@ Do not store API tokens, student data or full Canvas responses in Git.
 
 - Correct course and object IDs
 - Correct Core or Advanced scope
-- Exact assignment points and rubric total
+- Exact assignment points, rubric total and applicable formative sizing
+- Each section's due date matches its approved course plan and calendar
 - Expected description links and closing punctuation
 - Expected assignment, item and module publication states
 - Expected module order and item types

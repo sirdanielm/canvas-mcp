@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -36,6 +38,212 @@ _SAFE_ENV_KEYS = frozenset({
     "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH",
     "CONTAINER_HOST",
 })
+
+# One shared budget, not one allocation per pipe. Most executions print a short
+# result; a 1 MiB ceiling retains useful diagnostics without allowing output to
+# consume the server's memory for the entire execution timeout. StreamReader's
+# additional buffering is bounded by the small per-pipe read limit below.
+_MAX_EXECUTION_OUTPUT_BYTES = 1024 * 1024
+_MAX_RUNTIME_PROBE_OUTPUT_BYTES = 64 * 1024
+_OUTPUT_READ_BYTES = 16 * 1024
+_PROCESS_CLEANUP_SECONDS = 2
+_CONTAINER_CLEANUP_SECONDS = 4
+_CONTAINER_OWNER_LABEL = "io.github.canvas-mcp.execution"
+
+
+class _OwnedContainer(NamedTuple):
+    runtime: str
+    name: str
+    nonce: str
+
+
+class _CapturedOutput(NamedTuple):
+    stdout: bytes
+    stderr: bytes
+
+
+class _ProcessOutputError(Exception):
+    """A fixed resource-limit reason plus bounded, private caller diagnostics."""
+
+    def __init__(self, reason: str, output: _CapturedOutput) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.output = output
+
+
+async def _collect_process_output(
+    process: asyncio.subprocess.Process,
+    *,
+    timeout: float,
+    input_data: bytes | None = None,
+    max_output_bytes: int = _MAX_EXECUTION_OUTPUT_BYTES,
+    owns_process_group: bool = False,
+) -> _CapturedOutput:
+    """Drain both pipes concurrently, bound retained bytes and reap on failure.
+
+    Readers keep draining after the ceiling is reached while cleanup kills the
+    owned child. Stopping one reader at overflow can itself deadlock wait() on a
+    full pipe. Input is pumped concurrently, preserving communicate()'s full-
+    duplex behavior without its unbounded output accumulation.
+    """
+    assert process.stdout is not None and process.stderr is not None
+    stdout, stderr = bytearray(), bytearray()
+    exceeded = asyncio.Event()
+
+    async def read(stream: asyncio.StreamReader, retained: bytearray) -> None:
+        while chunk := await stream.read(_OUTPUT_READ_BYTES):
+            remaining = max_output_bytes - len(stdout) - len(stderr)
+            retained.extend(chunk[:remaining])
+            if len(chunk) > remaining:
+                exceeded.set()
+
+    async def write_input() -> None:
+        if process.stdin is None:
+            return
+        try:
+            if input_data:
+                process.stdin.write(input_data)
+                await process.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            # Like communicate(), tolerate a child that closes stdin early.
+            pass
+        finally:
+            process.stdin.close()
+
+    tasks = [
+        asyncio.create_task(read(process.stdout, stdout)),
+        asyncio.create_task(read(process.stderr, stderr)),
+        asyncio.create_task(write_input()),
+        asyncio.create_task(process.wait()),
+    ]
+    completed = asyncio.gather(*tasks)
+    limit_reached = asyncio.create_task(exceeded.wait())
+
+    async def stop() -> None:
+        try:
+            if owns_process_group and os.name == "posix" and type(process.pid) is int:
+                # Only used for children created with start_new_session=True.
+                # This also stops an exited parent's descendants holding pipes.
+                os.killpg(process.pid, signal.SIGKILL)
+            elif process.returncode is None:
+                process.kill()
+        except ProcessLookupError:
+            # The owned child/group exited before the kill; still drain and reap.
+            pass
+        try:
+            # A failed reader can finish the gather before the child exits.
+            # Still wait for reaping, independent of that reader's exception.
+            cleanup_done = asyncio.gather(completed, process.wait(), return_exceptions=True)
+            await asyncio.wait_for(asyncio.shield(cleanup_done), _PROCESS_CLEANUP_SECONDS)
+        except (Exception, asyncio.CancelledError):
+            # Process has no public close method. Force-close its pipe transport
+            # only if normal kill+drain cannot finish (for example inherited
+            # handles on a platform without owned process-group termination).
+            transport = getattr(process, "_transport", None)
+            if transport is not None:
+                transport.close()
+            await asyncio.wait_for(process.wait(), _PROCESS_CLEANUP_SECONDS)
+
+    try:
+        done, _ = await asyncio.wait(
+            (completed, limit_reached), timeout=timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if not done:
+            raise _ProcessOutputError("timeout", _CapturedOutput(bytes(stdout), bytes(stderr)))
+        if exceeded.is_set():
+            raise _ProcessOutputError("output_limit", _CapturedOutput(bytes(stdout), bytes(stderr)))
+        await completed
+        return _CapturedOutput(bytes(stdout), bytes(stderr))
+    except BaseException:
+        cleanup = asyncio.create_task(stop())
+        # Caller cancellation must not abandon an owned child or its readers.
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                continue
+        cleanup.result()
+        raise
+    finally:
+        limit_reached.cancel()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(limit_reached, *tasks, return_exceptions=True)
+        # Retrieve a failed gather's exception rather than leaving it unobserved.
+        if completed.done() and not completed.cancelled():
+            completed.exception()
+
+
+async def _cleanup_owned_container(owned: _OwnedContainer) -> bool:
+    """Remove only this run's labelled immutable ID, with bounded readback.
+
+    An engine may finish a create request after its CLI was killed. Retry only
+    bounded identity reads for that race. Persistent absence or engine failure
+    is UNKNOWN, not proof that a late guest cannot appear. Never rm by name.
+    """
+    if (
+        owned.runtime not in {"docker", "podman"}
+        or re.fullmatch(r"[0-9a-f]{32}", owned.nonce) is None
+        or owned.name != "canvas-mcp-" + owned.nonce
+    ):
+        return False
+    deadline = time.monotonic() + _CONTAINER_CLEANUP_SECONDS
+    env = {
+        key: value for key, value in os.environ.items()
+        if key in _SAFE_ENV_KEYS and key != "NODE_OPTIONS"
+    }
+
+    async def command(*args: str) -> tuple[int | None, bytes] | None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        try:
+            # Include CLI startup in the command budget. On cancellation,
+            # asyncio closes an in-progress subprocess transport; after spawn,
+            # the collector kills/reaps the owned CLI before propagating it.
+            # That bounded process-termination grace can outlast this deadline.
+            async with asyncio.timeout(min(1.0, remaining)):
+                process = await asyncio.create_subprocess_exec(
+                    owned.runtime, *args,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                    limit=_OUTPUT_READ_BYTES, start_new_session=os.name == "posix",
+                    env=env,
+                )
+                output = await _collect_process_output(
+                    process, timeout=min(1.0, remaining),
+                    max_output_bytes=_MAX_RUNTIME_PROBE_OUTPUT_BYTES,
+                    owns_process_group=os.name == "posix",
+                )
+            return process.returncode, output.stdout
+        except Exception:
+            # Engine errors/output are not copied into logs or tool replies.
+            return None
+
+    identity_format = '{{.Id}} {{index .Config.Labels "' + _CONTAINER_OWNER_LABEL + '"}}'
+    for attempt in range(3):
+        observed = await command(
+            "inspect", "--type", "container", "--format", identity_format, owned.name,
+        )
+        if observed is None:
+            return False
+        code, identity = observed
+        if code != 0:
+            if attempt < 2:
+                await asyncio.sleep(min(.1, max(0.0, deadline - time.monotonic())))
+            continue
+        match = re.fullmatch(rb"([0-9a-f]{64}) " + owned.nonce.encode("ascii") + rb"\s*", identity)
+        if match is None:
+            return False
+        container_id = match.group(1).decode("ascii")
+        removed = await command("rm", "--force", container_id)
+        if removed is None:
+            return False
+        # A command's exit code alone is not independent absence evidence.
+        after = await command("ps", "--all", "--quiet", "--no-trunc", "--filter", "id=" + container_id)
+        return after is not None and after[0] == 0 and not after[1].strip()
+    return False
 
 
 def _container_run_script(container_code_api_dir: str) -> str:
@@ -157,102 +365,287 @@ def _append_node_options(existing: str | None, extra_args: list[str]) -> str:
     return " ".join(part for part in parts if part).strip()
 
 
-def _write_network_guard(allowlist_hosts: list[str], directory: Path) -> Path:
-    guard_contents = f"""\
+_NETWORK_GUARD_JS = r"""
+'use strict';
+// Sandbox egress guard, preloaded with `node -r`.
+// A connection is allowed only when it names a host on ALLOWLIST. Fail closed:
+// no host (Node then defaults to localhost), an unparseable host, a local
+// socket path, or UDP is refused. A caller-supplied DNS lookup is replaced by
+// the dns.lookup captured at load. Every worker thread loads this guard first,
+// whatever execArgv it is given.
+//
+// This is a JavaScript-level control only. Child processes, native bindings,
+// sockets attached to an existing fd or handle, and DNS answers (an allowlisted
+// name that resolves to an internal address) are outside it (see issue 157).
+// Loading twice in one thread (a worker can name the preload in both its
+// environment and its execArgv) must not wrap the wrappers.
+const GUARD_MARK = Symbol.for('canvas-mcp.sandbox-network-guard');
+if (process[GUARD_MARK]) return;
+Object.defineProperty(process, GUARD_MARK, { value: true });
+
 const net = require('net');
-const tls = require('tls');
+const dgram = require('dgram');
+const workerThreads = require('worker_threads');
+const dns = require('dns');
+const fs = require('fs');
 const http = require('http');
 const https = require('https');
-const {{ URL }} = require('url');
+const os = require('os');
+const path = require('path');
+const { URL } = require('url');
 
-const ALLOWLIST = new Set({json.dumps(sorted(set(allowlist_hosts)))});
+// Built-ins are captured before guest code runs, so a guest that patches a
+// prototype (String, Set, Object, Function) cannot change how a check runs.
+const uncurry = Function.prototype.bind.bind(Function.prototype.call);
+const ReflectApply = Reflect.apply;
+const ArrayIsArray = Array.isArray;
+const ArrayPrototypeMap = uncurry(Array.prototype.map);
+const ArrayPrototypeSlice = uncurry(Array.prototype.slice);
+const ArrayPrototypeUnshift = uncurry(Array.prototype.unshift);
+const ReflectConstruct = Reflect.construct;
+const ObjectAssign = Object.assign;
+const ObjectCreate = Object.create;
+const ObjectDefineProperty = Object.defineProperty;
+const JSONStringify = JSON.stringify;
+const ObjectGetOwnPropertySymbols = Object.getOwnPropertySymbols;
+const ObjectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+const SafeError = Error;
+const SafeSet = Set;
+const SafeURL = URL;
+const SetHas = uncurry(Set.prototype.has);
+const SetAdd = uncurry(Set.prototype.add);
+const StringTrim = uncurry(String.prototype.trim);
+const StringIndexOf = uncurry(String.prototype.indexOf);
+const StringSlice = uncurry(String.prototype.slice);
+const StringCharCodeAt = uncurry(String.prototype.charCodeAt);
+const StringToLowerCase = uncurry(String.prototype.toLowerCase);
+const URLHostname = uncurry(ObjectGetOwnPropertyDescriptor(URL.prototype, 'hostname').get);
+const nodeNormalizeArgs = net._normalizeArgs;
+if (typeof nodeNormalizeArgs !== 'function') {
+  throw new SafeError('Sandbox network guard: this Node.js version has no net._normalizeArgs; the guard cannot run');
+}
+const NORMALIZED = ObjectGetOwnPropertySymbols(nodeNormalizeArgs([{}]))[0];
+if (typeof NORMALIZED !== 'symbol') {
+  throw new SafeError('Sandbox network guard: this Node.js version changed net._normalizeArgs; the guard cannot run');
+}
+const dnsLookup = dns.lookup;
+const fsLstatSync = fs.lstatSync;
 
-function normalizeHost(value) {{
-  if (!value) return '';
+function hostnameOf(value) {
+  try { return URLHostname(value instanceof SafeURL ? value : new SafeURL(value)); }
+  catch (_) { return ''; }
+}
+
+function normalizeHost(value) {
+  if (value instanceof SafeURL) value = hostnameOf(value);
   if (typeof value !== 'string') return '';
-  let host = value;
-  if (value.includes('://')) {{
-    try {{
-      host = new URL(value).hostname || '';
-    }} catch (_) {{
-      host = value;
-    }}
-  }}
-  host = host.split('/')[0].split(':')[0].toLowerCase();
+  let host = StringTrim(value);
+  if (host === '') return '';
+  if (StringIndexOf(host, '://') !== -1) host = hostnameOf(host);
+  const slash = StringIndexOf(host, '/');
+  if (slash !== -1) host = StringSlice(host, 0, slash);
+  if (StringCharCodeAt(host, 0) === 91) {  // '[' starts an IPv6 literal
+    const close = StringIndexOf(host, ']');
+    host = close > 0 ? StringSlice(host, 1, close) : '';
+  } else {
+    const colon = StringIndexOf(host, ':');
+    if (colon !== -1 && StringIndexOf(host, ':', colon + 1) === -1) host = StringSlice(host, 0, colon);
+  }
+  host = StringToLowerCase(host);
+  if (host.length > 0 && StringCharCodeAt(host, host.length - 1) === 46) host = StringSlice(host, 0, host.length - 1);
   return host;
-}}
+}
 
-function isAllowed(host) {{
-  if (!host) return true;
+const ALLOWLIST = new SafeSet();
+for (const entry of ArrayPrototypeMap(__ALLOWLIST__, normalizeHost)) {
+  if (entry) SetAdd(ALLOWLIST, entry);
+}
+
+// The one local socket allowed: the pipe tsx's child process opens back to
+// its parent (tsx 4, dist/client: <tmpdir>/tsx-<euid or username>/<ppid>.pipe).
+// It is the tsx runner's own relay, not a route out of the sandbox.
+const TSX_PIPES = new SafeSet();
+try {
+  const owner = process.geteuid ? process.geteuid() : os.userInfo().username;
+  const pipe = path.join(os.tmpdir(), `tsx-${owner}`, `${process.ppid}.pipe`);
+  SetAdd(TSX_PIPES, pipe);
+  SetAdd(TSX_PIPES, `\\\\?\\pipe\\${pipe}`);
+} catch (_) { /* no tsx pipe: every local socket stays refused */ }
+
+// The allowed pipe path must hold a socket itself. A symlink placed there
+// would send the connection to some other local socket. The check and the
+// connect are two steps: code that can write files and race them from a
+// second thread is outside this guard, like the child processes it could
+// start instead (issue 157).
+const IS_WINDOWS = process.platform === 'win32';
+function isOwnSocket(pipePath) {
+  if (IS_WINDOWS) return true;  // named pipe, not a file
+  try { return (fsLstatSync(pipePath).mode & 0o170000) === 0o140000; }
+  catch (_) { return false; }
+}
+
+function block(detail) {
+  const err = new SafeError(`Outbound network blocked by sandbox policy (${detail})`);
+  err.code = 'SANDBOX_NETWORK_BLOCKED';
+  throw err;
+}
+
+// Returns the normalized host, or throws.
+function enforce(host) {
   const normalized = normalizeHost(host);
-  if (!normalized) return true;
-  return ALLOWLIST.has(normalized);
-}}
+  if (!normalized) block('no host given');
+  if (!SetHas(ALLOWLIST, normalized)) block(`host: ${normalized}`);
+  return normalized;
+}
 
-function enforce(host) {{
-  if (!isAllowed(host)) {{
-    const err = new Error(`Outbound network blocked by sandbox policy (host: ${{host}})`);
-    err.code = 'SANDBOX_NETWORK_BLOCKED';
-    throw err;
-  }}
-}}
-
-function getHostFromArgs(args) {{
-  if (!args || args.length === 0) return '';
+// net.Socket.prototype.connect is the one path every TCP and IPC client
+// reaches: net.connect, net.createConnection, new net.Socket().connect,
+// tls.connect, http2, the http and https agents, and fetch.
+//
+// The arguments are read the way Node reads them (its own normalizer), copied
+// once into a fresh object, checked, and only that copy is passed on. So a
+// getter, a proxy or an odd argument shape cannot show the check one target
+// and Node another. The checked host goes to Node, and DNS resolution is
+// pinned to the dns.lookup captured at load.
+const originalSocketConnect = net.Socket.prototype.connect;
+net.Socket.prototype.connect = function (...args) {
   const first = args[0];
-  if (typeof first === 'string') return first;
-  if (first && typeof first === 'object') {{
-    return first.host || first.hostname || '';
-  }}
-  if (typeof args[1] === 'string') return args[1];
-  return '';
-}}
+  const normalized = ArrayIsArray(first) && first[NORMALIZED] ? first : nodeNormalizeArgs(args);
+  const safe = ObjectAssign(ObjectCreate(null), normalized[0]);
+  const cb = normalized[1];
+  if (safe.path !== undefined && safe.path !== null) {
+    if (typeof safe.path === 'string' && SetHas(TSX_PIPES, safe.path) && isOwnSocket(safe.path)) {
+      return ReflectApply(originalSocketConnect, this, [safe, cb]);
+    }
+    block('local socket path');
+  }
+  safe.host = enforce(safe.host);
+  // A caller's own lookup is never used: it could send an allowlisted name to
+  // any address. It is replaced, not refused, because ordinary clients (npm's
+  // agent, when npx fetches the runner) pass one.
+  safe.lookup = dnsLookup;
+  return ReflectApply(originalSocketConnect, this, [safe, cb]);
+};
 
-const originalNetConnect = net.connect;
-net.connect = function (...args) {{
-  const host = getHostFromArgs(args);
-  enforce(host);
-  return originalNetConnect.apply(this, args);
-}};
+// UDP has no allowlisted use in the sandbox.
+for (const method of ['send', 'connect', 'bind']) {
+  dgram.Socket.prototype[method] = function () { block('UDP'); };
+}
 
-const originalTlsConnect = tls.connect;
-tls.connect = function (...args) {{
-  const host = getHostFromArgs(args);
-  enforce(host);
-  return originalTlsConnect.apply(this, args);
-}};
+// Every worker thread must load this guard before any other code. A worker
+// takes preloads from two places, in this order: NODE_OPTIONS in the
+// environment it is given, then its execArgv. Neither can be left to the
+// caller: esbuild (which tsx uses) passes execArgv [], and a worker given
+// `env: {}` drops a guard that the parent loaded through NODE_OPTIONS, as
+// container mode does. So the guard is put first in both. A worker with no
+// execArgv keeps its inherited flags: Node refuses some of them (V8 options)
+// in an explicit list. A worker environment whose NODE_OPTIONS is still the
+// value this process started with is left alone as well: it holds no preload
+// ahead of the guard, and Node rejects per-process flags in a worker's
+// NODE_OPTIONS unless the string equals the parent's.
+// The original constructor stays out of reach: the wrapper does not inherit
+// from it, and the shared prototype's constructor points at the wrapper.
+// Instances, instanceof and subclasses behave as with Node's own Worker.
+const OriginalWorker = workerThreads.Worker;
+const SHARE_ENV = workerThreads.SHARE_ENV;
+const processEnv = process.env;
+const GUARD_FILE = __filename;
+const GUARD_OPTION = `--require ${JSONStringify(GUARD_FILE)}`;
+const STARTUP_NODE_OPTIONS = processEnv.NODE_OPTIONS;
+function guardFirst(nodeOptions) {
+  if (typeof nodeOptions !== 'string' || nodeOptions === '') return GUARD_OPTION;
+  if (StringIndexOf(nodeOptions, GUARD_OPTION) === 0) return nodeOptions;
+  return `${GUARD_OPTION} ${nodeOptions}`;
+}
+function withGuardFirst(source) {
+  const env = ObjectAssign({}, source);
+  const descriptor = ObjectCreate(null);
+  descriptor.value = guardFirst(env.NODE_OPTIONS);
+  descriptor.enumerable = descriptor.writable = descriptor.configurable = true;
+  ObjectDefineProperty(env, 'NODE_OPTIONS', descriptor);
+  return env;
+}
+function Worker(filename, options) {
+  if (new.target === undefined) {
+    throw new TypeError("Class constructor Worker cannot be invoked without 'new'");
+  }
+  const opts = ObjectAssign(ObjectCreate(null), options);
+  if (ArrayIsArray(opts.execArgv)) {
+    const execArgv = ArrayPrototypeSlice(opts.execArgv);
+    ArrayPrototypeUnshift(execArgv, `--require=${GUARD_FILE}`);
+    opts.execArgv = execArgv;
+  }
+  // With the startup NODE_OPTIONS the guard still loads first: it is named
+  // there (container mode), or in the inherited or rewritten execArgv.
+  if (opts.env === SHARE_ENV || opts.env === undefined || opts.env === null) {
+    const current = processEnv.NODE_OPTIONS;
+    if (current !== STARTUP_NODE_OPTIONS) {
+      if (opts.env === SHARE_ENV) {
+        processEnv.NODE_OPTIONS = guardFirst(current);
+      } else {
+        // Node's default is a copy of process.env; an own copy is the same.
+        opts.env = withGuardFirst(processEnv);
+      }
+    }
+  } else if (typeof opts.env === 'object') {
+    const env = ObjectAssign({}, opts.env);
+    opts.env = env.NODE_OPTIONS === STARTUP_NODE_OPTIONS && STARTUP_NODE_OPTIONS !== undefined
+      ? env : withGuardFirst(env);
+  }
+  return ReflectConstruct(OriginalWorker, [filename, opts], new.target);
+}
+Worker.prototype = OriginalWorker.prototype;
+OriginalWorker.prototype.constructor = Worker;
+workerThreads.Worker = Worker;
 
-const originalHttpRequest = http.request;
-http.request = function (...args) {{
-  const host = getHostFromArgs(args);
-  enforce(host);
-  return originalHttpRequest.apply(this, args);
-}};
+// http(s).request and get: refuse early, with a clear error, before an agent
+// opens a socket. The socket check above still runs for every request.
+// Node gives `hostname` precedence over `host`, and options override the URL.
+function requestTarget(args) {
+  let urlHost = '';
+  let opts = {};
+  const first = args[0];
+  if (typeof first === 'string' || first instanceof SafeURL) {
+    urlHost = hostnameOf(first);
+    if (args[1] && typeof args[1] === 'object') opts = args[1];
+  } else if (first && typeof first === 'object') {
+    opts = first;
+  }
+  return { opts, host: opts.hostname || opts.host || urlHost || '' };
+}
 
-const originalHttpsRequest = https.request;
-https.request = function (...args) {{
-  const host = getHostFromArgs(args);
-  enforce(host);
-  return originalHttpsRequest.apply(this, args);
-}};
-
-// Intercept globalThis.fetch (modern Node.js >=18)
-if (typeof globalThis.fetch === 'function') {{
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = function (input, init) {{
-    let host = '';
-    if (typeof input === 'string') {{
-      try {{ host = new URL(input).hostname; }} catch (_) {{ host = input; }}
-    }} else if (input instanceof URL) {{
-      host = input.hostname;
-    }} else if (input && typeof input === 'object' && input.url) {{
-      try {{ host = new URL(input.url).hostname; }} catch (_) {{ host = ''; }}
-    }}
+function guardRequest(original) {
+  return function (...args) {
+    const { opts, host } = requestTarget(args);
+    if (opts.socketPath !== undefined && opts.socketPath !== null) block('local socket path');
     enforce(host);
-    return originalFetch.apply(this, arguments);
-  }};
-}}
+    return ReflectApply(original, this, args);
+  };
+}
+
+for (const mod of [http, https]) {
+  mod.request = guardRequest(mod.request);
+  mod.get = guardRequest(mod.get);
+}
+
+if (typeof globalThis.fetch === 'function') {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = function (...args) {
+    const input = args[0];
+    let host = '';
+    if (typeof input === 'string' || input instanceof SafeURL) host = hostnameOf(input);
+    else if (input && typeof input === 'object' && typeof input.url === 'string') host = hostnameOf(input.url);
+    enforce(host);
+    return ReflectApply(originalFetch, this, args);
+  };
+}
 """
+
+
+def _write_network_guard(allowlist_hosts: list[str], directory: Path) -> Path:
+    guard_contents = _NETWORK_GUARD_JS.replace(
+        "__ALLOWLIST__", json.dumps(sorted(set(allowlist_hosts)))
+    )
     guard_file = tempfile.NamedTemporaryFile(
         mode="w",
         encoding="utf-8",
@@ -498,16 +891,19 @@ async def _runtime_available(runtime: str) -> bool:
             runtime,
             "version",
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
+            stderr=asyncio.subprocess.PIPE,
+            limit=_OUTPUT_READ_BYTES,
+            start_new_session=os.name == "posix",
         )
     except FileNotFoundError:
         return False
 
     try:
-        await asyncio.wait_for(process.communicate(), timeout=2)
-    except TimeoutError:
-        process.kill()
-        await process.wait()
+        await _collect_process_output(
+            process, timeout=2, max_output_bytes=_MAX_RUNTIME_PROBE_OUTPUT_BYTES,
+            owns_process_group=os.name == "posix",
+        )
+    except _ProcessOutputError:
         return False
 
     return process.returncode == 0
@@ -537,8 +933,10 @@ def register_code_execution_tools(mcp: FastMCP) -> None:
 
         Only what the script prints (console.log / console.error) is returned,
         under "=== Output ===" and "=== Errors/Warnings ===" with a success or
-        exit-code header. Return values are discarded and output is not
-        truncated, so print summaries rather than full records.
+        exit-code header. Return values are discarded. Complete output is
+        returned within the shared 1 MiB stdout/stderr cap; exceeding it stops
+        execution and returns an error with bounded diagnostics. Print summaries
+        rather than full records.
 
         Writes (grades, comments, messages, posts) happen immediately: there is
         no preview or confirmation_token step, and failed writes are not
@@ -554,7 +952,8 @@ def register_code_execution_tools(mcp: FastMCP) -> None:
         sandboxed process and never written to host disk. An outbound network
         allowlist, timeout, memory, and CPU limits may apply; when sandboxing
         is enabled the output ends with a "=== Sandbox ===" section listing the
-        mode and limits.
+        mode and limits. All modes cap combined stdout/stderr at 1 MiB. A timeout
+        or output-limit error does not roll back side effects or authorize retry.
 
         Args:
             code: TypeScript source; see imports above.
@@ -658,22 +1057,19 @@ def register_code_execution_tools(mcp: FastMCP) -> None:
                     return _local_sandbox_unavailable_error(node_problem)
 
             if block_outbound:
-                # Say plainly when the block is advisory. The guard patches
-                # net.connect, tls.connect, http/https.request and fetch inside
-                # the Node process; anything else that opens a socket (dgram,
-                # dns, a net.Socket built by hand) goes around it, and
-                # CANVAS_API_TOKEN is in that process's environment. In local
-                # mode the permission model closes the child-process and
-                # native-addon routes, not the network. Only the
-                # --network=none container case is actually enforced.
+                # The guard checks named TCP hosts at Socket.connect and
+                # refuses UDP/local sockets. It cannot constrain DNS answers,
+                # pre-opened sockets, native bindings or child processes.
+                # Local Node permissions close the child/native routes;
+                # container --network=none supplies kernel egress isolation.
+                # Executed code still receives CANVAS_API_TOKEN.
                 egress_message: str | None = None
                 if sandbox_mode == "local":
                     egress_message = (
                         "Outbound blocking is best-effort here: it is enforced by "
-                        "patching Node's connect, request and fetch functions "
-                        "in-process, and executed code can still reach the network "
-                        "through APIs the guard does not patch (dgram, dns, "
-                        "net.Socket). Node's permission model refuses child "
+                        "checking each named TCP host and refusing UDP/local "
+                        "sockets in-process. DNS answers and pre-opened sockets "
+                        "remain outside the guard. Node's permission model refuses child "
                         "processes, workers and native addons. Kernel-level "
                         "enforcement applies only to container mode with an empty "
                         "allowlist."
@@ -681,8 +1077,9 @@ def register_code_execution_tools(mcp: FastMCP) -> None:
                 elif allowlist_hosts:
                     egress_message = (
                         "Outbound blocking is best-effort here: it is enforced by "
-                        "patching Node APIs in-process, which executed code can "
-                        "bypass (child_process, dgram, bundled utilities). Kernel-"
+                        "checking named TCP hosts and refusing UDP/local sockets "
+                        "in-process. Child processes, native bindings and DNS "
+                        "answers remain outside the guard. Kernel-"
                         "level enforcement applies only to container mode with an "
                         "empty allowlist."
                     )
@@ -736,6 +1133,47 @@ def register_code_execution_tools(mcp: FastMCP) -> None:
         # host. Piping it in means no host-side copy ever exists.
         temp_file_path: str | None = None
         stdin_payload: bytes | None = None
+        owned_container: _OwnedContainer | None = None
+        container_cleanup_needed = False
+
+        async def cleanup_container() -> bool:
+            nonlocal container_cleanup_needed
+            if not container_cleanup_needed:
+                return True
+            assert owned_container is not None
+            cleanup = asyncio.create_task(_cleanup_owned_container(owned_container))
+            cancelled = False
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    cancelled = True
+                except Exception:
+                    break
+            try:
+                cleaned = cleanup.result()
+            except Exception:
+                cleaned = False
+            container_cleanup_needed = False
+            if not cleaned:
+                # Software-only run reference, never token, code or output.
+                log_warning(
+                    f"Owned container cleanup HELD/UNKNOWN: {owned_container.name}. "
+                    "Inspect this run before further execution; do not automatically retry."
+                )
+            if cancelled:
+                raise asyncio.CancelledError
+            return cleaned
+
+        def cleanup_notice(cleaned: bool) -> str:
+            if cleaned or owned_container is None:
+                return ""
+            return (
+                f"Owned container cleanup HELD/UNKNOWN: {owned_container.name}. "
+                "The daemon may still complete an earlier create request. "
+                "Inspect this exact run before further execution. Do not automatically retry."
+            )
+
         if sandbox_mode == "container":
             stdin_payload = code.encode()
         else:
@@ -779,11 +1217,16 @@ def register_code_execution_tools(mcp: FastMCP) -> None:
             # Container mode runs tsx inside the container; local mode runs Node
             # under its permission model; a disabled sandbox runs tsx directly.
             if sandbox_mode == "container" and container_runtime:
+                nonce = secrets.token_hex(16)
+                owned_container = _OwnedContainer(container_runtime, "canvas-mcp-" + nonce, nonce)
+                container_cleanup_needed = True
                 cmd = [
                     container_runtime,
                     "run",
                     "--rm",
                     "-i",
+                    "--name", owned_container.name,
+                    "--label", _CONTAINER_OWNER_LABEL + "=" + owned_container.nonce,
                     # Run as a fixed non-root uid:gid, not the image default
                     # (root for node:*-alpine and most images), so a container
                     # escape does not hand back root.
@@ -803,9 +1246,8 @@ def register_code_execution_tools(mcp: FastMCP) -> None:
                     # writable paths (and $HOME the only writable+exec one).
                     "--read-only",
                 ]
-                # Egress: the in-process JS guard only patches net/tls/http/https
-                # and fetch, so executed code can reach the network through
-                # child_process, dgram, or a shipped binary like wget. When the
+                # Egress: the in-process JS guard does not confine child
+                # processes, native bindings, inherited sockets or DNS answers. When the
                 # operator asked for no outbound access at all, enforce it in the
                 # kernel, where nothing running inside the guest can undo it.
                 if block_outbound and not allowlist_hosts:
@@ -903,14 +1345,22 @@ def register_code_execution_tools(mcp: FastMCP) -> None:
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
                 cwd=str(repo_root),
-                preexec_fn=preexec_fn
+                preexec_fn=preexec_fn,
+                limit=_OUTPUT_READ_BYTES,
+                start_new_session=os.name == "posix",
             )
 
             try:
-                stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                    process.communicate(input=stdin_payload),
-                    timeout=effective_timeout
+                stdout_bytes, stderr_bytes = await _collect_process_output(
+                    process, input_data=stdin_payload, timeout=effective_timeout,
+                    owns_process_group=os.name == "posix",
                 )
+
+                if owned_container is not None and process.returncode == 0:
+                    # Normal attached run completion and --rm are the engine's
+                    # guest-exit contract. Interrupted/error runs need teardown.
+                    container_cleanup_needed = False
+                cleaned = await cleanup_container()
 
                 stdout = stdout_bytes.decode('utf-8', errors='replace')
                 stderr = stderr_bytes.decode('utf-8', errors='replace')
@@ -919,6 +1369,8 @@ def register_code_execution_tools(mcp: FastMCP) -> None:
 
                 # Format output
                 result_lines = []
+                if notice := cleanup_notice(cleaned):
+                    result_lines.append(notice)
 
                 if process.returncode == 0:
                     result_lines.append("✅ TypeScript execution completed successfully\n")
@@ -972,40 +1424,67 @@ def register_code_execution_tools(mcp: FastMCP) -> None:
 
                 return "\n".join(result_lines) if result_lines else "No output"
 
-            except TimeoutError:
-                process.kill()
-                await process.wait()
-
-                # Audit: log timeout
+            except _ProcessOutputError as error:
+                cleaned = await cleanup_container()
+                # Audit metadata only; retained child text stays in the tool
+                # response and never enters the execution event log.
                 from ..core.audit import log_code_execution
                 duration = time.monotonic() - exec_start
                 log_code_execution(
-                    code_hash, sandbox_mode, "timeout", duration,
+                    code_hash, sandbox_mode, error.reason, duration,
                 )
-
-                return f"❌ Execution timed out after {effective_timeout} seconds"
+                if error.reason == "timeout":
+                    summary = f"❌ Execution timed out after {effective_timeout} seconds"
+                else:
+                    summary = (
+                        "❌ Execution exceeded the combined output limit of "
+                        f"{_MAX_EXECUTION_OUTPUT_BYTES} bytes; execution stopped."
+                    )
+                result_lines = [
+                    summary,
+                    "Prior side effects may have occurred; inspect the original "
+                    "targets before another execution. Do not automatically retry.",
+                ]
+                if notice := cleanup_notice(cleaned):
+                    result_lines.append(notice)
+                for title, data in (
+                    ("=== Output ===", error.output.stdout),
+                    ("=== Errors/Warnings ===", error.output.stderr),
+                ):
+                    if data:
+                        result_lines.extend((title, data.decode("utf-8", errors="replace")))
+                return "\n".join(result_lines)
 
         except FileNotFoundError as e:
+            notice = cleanup_notice(await cleanup_container())
             return (
                 "❌ TypeScript execution environment not found.\n\n"
                 "Please ensure Node.js and npx are installed:\n"
                 "  npm install -g tsx\n\n"
-                f"Error: {str(e)}"
+                f"Error: {str(e)}\n{notice}"
             )
         except Exception as e:
-            return f"❌ Execution error: {str(e)}"
+            notice = cleanup_notice(await cleanup_container())
+            return f"❌ Execution error: {str(e)}\n{notice}"
         finally:
-            # Clean up the temporary file
+            # Cancellation bypasses Exception handlers. Still finish owned guest
+            # cleanup before propagating it; uncertainty is retained in logs.
             try:
-                if temp_file_path:
-                    os.unlink(temp_file_path)
-            except Exception:
-                pass  # Ignore cleanup errors
-            try:
-                if guard_path:
-                    os.unlink(guard_path)
-            except Exception:
-                pass  # Ignore cleanup errors
+                if container_cleanup_needed:
+                    await cleanup_container()
+            finally:
+                # Guest cleanup can re-raise a second cancellation. Always
+                # remove this run's host artifacts before it propagates.
+                try:
+                    if temp_file_path:
+                        os.unlink(temp_file_path)
+                except Exception:
+                    pass  # Ignore cleanup errors
+                try:
+                    if guard_path:
+                        os.unlink(guard_path)
+                except Exception:
+                    pass  # Ignore cleanup errors
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
     @validate_params

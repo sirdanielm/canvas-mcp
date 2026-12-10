@@ -7,7 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep the course grade calculation available when Canvas returns null for a
+  grade flag. A null `excused`, `missing`, `late`, `published` or
+  `omit_from_final_grade` uses the existing behavior for an absent field.
+  Non-boolean values such as the string `"false"` still fail validation.
+  [Upstream fix](https://github.com/vishalsachdev/canvas-mcp/pull/611).
+
+- Handle nullable assignment submission types in student status without losing
+  neighboring results. Excused work is excluded from the missing bucket even
+  when Canvas retains a missing flag; non-excused manual missing overrides and
+  external-tool state limits remain intact.
+
+- Resolve the latest worker startup pin from the complete bounded private log,
+  including restarts between its old header and recent tail. Incomplete,
+  changing or oversized logs provide no startup proof; rotation retains the
+  latest complete startup. Diagnostics still do not establish worker liveness.
+
+- Preserve Planner's submitted, excused, missing and graded states in upcoming-
+  assignment status lines. An explicit missing flag takes precedence over a
+  graded flag, including work with a recorded zero. This uses the existing
+  Planner response and makes no additional request.
+
+- Retrieve uploaded file metadata when storage returns an empty `201 Created`
+  with a `Location` header. Confirmation uses the existing authenticated Canvas
+  origin check and a single GET with redirects disabled. Upload POSTs are never
+  retried; direct JSON and empty responses without Location retain their prior
+  behavior.
+
 ### Security
+
+- Raised the dependency floors and lock to `dnspython 2.9.2` for
+  [CVE-2026-128089](https://github.com/rthalley/dnspython/security/advisories/GHSA-vvf4-9x63-8xvv)
+  and `opentelemetry-api 1.45.2` for
+  [CVE-2026-126360](https://github.com/open-telemetry/opentelemetry-python/security/advisories/GHSA-mf5v-w3w3-f6cg).
+  Added regressions for WKS service-number bounds and rejecting oversized trace
+  context before regex parsing, with valid-input coverage. Installed environments
+  require separate adoption of these patched dependencies.
 
 - Raised the JOSE dependency floor and lock to `joserfc 1.7.7` for
   [CVE-2026-119284](https://github.com/advisories/GHSA-9pg5-8c7x-5hfx),
@@ -17,17 +54,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### SDM fork maintenance
 
-- Added an opt-in gradebook owner for exact checklist score reviews and a
-  verifier for protected Canvas readbacks. The verifier checks the grade,
-  comments, posting state, submission history and the exact preview link after
-  a score update.
+- On December 10, 2026, module inspection and publication previews began
+  labeling Canvas-authored item text. Draft edits bind the displayed preview
+  to the complete original item. Prepared draft tools now mark held, uncertain
+  and unverified outcomes as MCP errors while retaining reconciliation details.
+
+- On December 10, 2026, the fork added an offline receipt check for a
+  score-only Google Assignments Return. It binds the original intent to the
+  reviewed material version. Verifying delivery requires both a recorded
+  provider acknowledgement and Canvas readback of the expected score on the
+  same attempt. An uncertain Return stays in reconciliation even when the
+  expected score appears in Canvas. The operator performs the Return.
+  [PR #106](https://github.com/sirdanielm/canvas-mcp/pull/106).
+- On December 10, 2026, the chemistry authoring guide clarified how to match
+  formative points to the embedded rubric and how to set section due dates
+  from the approved course plan. Link-viewer access with discoverability off
+  requires approval for the specific student-facing worksheet or deck.
+  [PR #107](https://github.com/sirdanielm/canvas-mcp/pull/107).
+- On December 10, 2026, the worker runbook documented how a GET refresh checks
+  inherited blank-cell formatting across newly added columns and which workbook
+  changes can hold a proposal recovery.
+  [PR #109](https://github.com/sirdanielm/canvas-mcp/pull/109).
+- On December 5, 2026, the fork’s GET verifier added support for a complete
+  inherited formatting band when Sheets adds exactly two columns. The proposal
+  recovery command reports changes confined to `Grader Proposals` and requires
+  the reviewed digest before clearing queue metadata. Changes to merged or
+  named ranges hold recovery.
+  [PR #104](https://github.com/sirdanielm/canvas-mcp/pull/104),
+  [PR #105](https://github.com/sirdanielm/canvas-mcp/pull/105).
+- On December 4–5, 2026, the operator manual linked the GET receipt watcher
+  and the maintained EDIT and authoring procedures. The formative guidance
+  documented how to establish the grading owner and verify the original
+  turn-in before evaluating participation.
+  [PR #102](https://github.com/sirdanielm/canvas-mcp/pull/102),
+  [PR #103](https://github.com/sirdanielm/canvas-mcp/pull/103).
+
+- On December 2, 2026, the fork added an offline comparison of the ordinary
+  Canvas writer installation. The operator saved a private baseline and compared
+  it with a second observation of the same installation. This lets an operator
+  distinguish changes to local writer files from changes to repository source.
+  A same-day correction made the checker reject special files promptly and
+  verify private receipt permissions on the file it actually reads.
+  [PR #100](https://github.com/sirdanielm/canvas-mcp/pull/100).
+  [What the comparison covers](docs/repository-maintenance.md#ordinary-writer-closeout-check).
+- Earlier that day, the fork recovered the worksheet image banner and documented
+  how to check shared item-bank draws in the destination quiz. It also excluded
+  private authoring templates from routine Git staging and recorded the November
+  27 draft readback as a dated handoff.
+  [PR #97](https://github.com/sirdanielm/canvas-mcp/pull/97),
+  [PR #98](https://github.com/sirdanielm/canvas-mcp/pull/98),
+  [PR #99](https://github.com/sirdanielm/canvas-mcp/pull/99),
+  [PR #92](https://github.com/sirdanielm/canvas-mcp/pull/92).
+
+- On November 25, 2026, revision `9403ecf` added the opt-in checklist score
+  profile and a verifier for posted paper-credit corrections. The operator
+  recorded the [qualification of the closed release](docs/goals-and-status.md#november-25-checklist-score-qualification).
+- On November 27, 2026, clarified which commands need an active release and
+  how to verify a closed release from its retained evidence. The 71 fictional
+  registration and readback tests passed locally against source revision
+  `7cb3837`, including activation withdrawal and changes to protected fields.
+  The [paper-credit procedure](docs/sdm-gradebook-workflow.md#manual-paper-credit-reconciliation)
+  explains how the owner checks the readback against both pre-send observations.
+
+- Added offline, source-bound Unit 3 feedback staging and disabled comment-
+  connection proposals. Closed exports retain malformed cases beside valid
+  neighbors. Private receipt writing requires POSIX ownership support; pure
+  validation remains portable. The existing comment publisher recognizes the
+  Unit 3 category without enabling a profile, creating an approval or sending.
+
+- Added source-owned Canvas-primary advisory/EDIT composition, exact
+  current-attempt stale-zero comparison, protected-target and handoff markers,
+  bounded legacy-history reads, and predecessor-bound sparse/U3 destination
+  checks. Primary confirmation remains disabled; unapproved drafts and
+  destination qualification grant no teacher acceptance or Canvas publication.
+  Private owner adoption and live receiving remain separate.
 
 - Added immutable private GET capture receipts and a canonical permanent-PIN case port for LocalGrAss. Academic IDs remain separate from Canvas targets; original-byte admission and teacher/release authority remain separate local-core responsibilities. No grading/write permission or background service is enabled.
 
 - Promoted the reviewed SDM authoring/gradebook implementation, GET refresh
   worker, integrity-checked private PIN exporter and archive-compatibility
   preflight into fork `main` through [PR #5](https://github.com/sirdanielm/canvas-mcp/pull/5).
-  The operational `feature/sdm-authoring` branch remains synchronized.
+  The operational `feature/sdm-authoring` branch was synchronized for that promotion.
 - Updated the frozen optional hosted dependency `urllib3` from 2.7.0 to 2.8.0
   after the dependency gate found three vulnerabilities; fresh dependency,
   security and enhancement CI passed. This changes no write policy or runtime
@@ -39,6 +146,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implemented behavior. Historical release notes and dated audit records remain
   snapshots. Fork-main updates are not a new upstream package release, website
   upload or production deployment.
+
+## [1.19.0] — 2026-11-20
+
+### Changed
+
+- **Breaking: local (stdio) servers are read-only unless `ALLOWED_WRITE_TOOLS` is set.** Before, an unset allowlist kept every registered tool on stdio. Now both transports start with no tool that changes anything. To keep writing locally, set `ALLOWED_WRITE_TOOLS` to the tools you use (for example, `edit_page_content` for edits to existing pages). See the [client migration guide](README.md#enable-specific-write-tools) for setup and verification.
+- The Claude Desktop extension (`.mcpb`) has a new **Allowed write tools** setting, passed to the server as `ALLOWED_WRITE_TOOLS`. Its default, `none`, keeps the extension read-only. To enable a write tool, enter its exact name and restart the client.
+- The issue auto-label workflow runs only for issues opened by the repository owner.
+
+### Fixed
+
+- **`get_my_upcoming_assignments` reports excused, graded and missing work with its own status.** The tool read only the `submitted` flag of each Planner item, so an item the student was excused from, and an item graded with no Canvas submission (work done in class or on paper), showed as "Not Submitted". The status now reads `Submitted`, `Excused`, `Missing` or `Graded` from the same Planner payload, with no extra request. An item that Canvas flags as both graded and missing shows as `Missing`. Contributed by @dota-devy (#587).
+
+## [1.18.0] — 2026-11-12
+
+A minor release with one breaking change, in the TypeScript sandbox. It applies to local mode and to container mode. The sandbox's JavaScript network guard now refuses every connection that does not name a host on the allowlist.
+
+### Changed
+
+- **The TypeScript sandbox's network guard fails closed.** A connection from `execute_typescript` code must name a host on the sandbox allowlist. A connection that names no host or a local socket path is now refused, and so is UDP. A DNS lookup function supplied by the caller is replaced by Node's own. The check runs at the socket level, so `net`, `tls`, `http`, `https`, `http2` and `fetch` all go through it, and every worker thread loads the guard. Code that relied on any of these connections now fails with `SANDBOX_NETWORK_BLOCKED`. The guard remains a JavaScript-level control: child processes, native bindings and DNS answers are outside it (#157).
+
+## [1.17.0] — 2026-11-09
+
+A minor release with breaking changes. Course identifiers are now matched strictly: a name or code resolves in one call, and a value that matches no course is refused instead of sent to Canvas. `create_rubric` no longer replaces a rubric that an assignment already has, and a hosted server with Entra sign-in and an empty allowlist needs an explicit setting to start. It also fixes accessibility source validation and the student missing-submissions list.
+
+### Fixed
+
+- **Course names resolve in one call, and a partial name gets suggestions.** Names and codes match ignoring case and any whitespace differences. A name that matches no course is refused before any request; if it is part of one or more course names or codes, the refusal lists up to five as "Did you mean" with their IDs, and never selects one. A name that matches several courses lists their course codes.
+
+- **Request paths keep each identifier as one segment.** Educator and shared tools now refuse an ID argument that is not a numeric Canvas ID and a page slug that contains a path delimiter (`/`, `\`, `?` or `#`, raw or percent-encoded) or is `.` or `..`, before any request. An unmatched course identifier that would pass through to Canvas is refused the same way. A course that matches by code or name, including one with `/` in its code, still resolves as before. A new test sweeps every registered tool with such values.
+
+- Identifier refusals use each tool's own wording: the module write tools return plain `Error: ...` text like the rest of their responses, and `bulk_update_pages` names its `page_urls` parameter.
+
+- Accessibility scans and fixes refuse missing or malformed assignment
+  descriptions and page bodies instead of reporting a clean scan or no fixes.
+  Explicitly empty (`null` or empty-string) content remains valid, and invalid
+  sources, including pages without a usable URL slug, are rejected before any
+  collected changes can be written ([#552](https://github.com/vishalsachdev/canvas-mcp/pull/552), from [#533](https://github.com/vishalsachdev/canvas-mcp/pull/533), thanks [@KKazuhaK](https://github.com/KKazuhaK)).
+
+- `get_my_submission_status` lists only work that Canvas flags as missing under Missing Submissions. Graded, excused and on-paper work with no online submission moves to a separate No Canvas Submission Recorded section with its own status, and an explicit Canvas missing flag is kept and shown as MISSING even when the record has a grade or a timestamp ([#545](https://github.com/vishalsachdev/canvas-mcp/pull/545), thanks [@lindsay-cheng](https://github.com/lindsay-cheng)).
+
+### Changed (breaking)
+
+- **An unmatched course identifier is refused instead of sent to Canvas.** A bare value with underscores that matches none of your courses is no longer guessed as a SIS ID; pass `sis_course_id:<id>` for a SIS lookup (for example a concluded course missing from your course list). If the course list cannot be loaded and nothing is cached, a course code or name is refused rather than passed through; numeric IDs and `sis_course_id:` forms are unaffected.
+
+- **`create_rubric` refuses an assignment that already has a rubric.** With `assignment_id`, the tool reads the assignment first and creates nothing if it finds rubric metadata or cannot verify the assignment. Before, the new rubric replaced the attached one. Use `update_rubric` to edit the attached rubric, or `associate_rubric_with_assignment` when you mean to change the association. `assignment_id` must be a numeric Canvas ID.
+
+### Changed (breaking for hosted operators)
+
+- **An empty Entra allowlist now needs an explicit setting.** With `ENTRA_AUTH_ENABLED=true` and an empty `MCP_ENTRA_ALLOWED_OIDS`, the HTTP server refuses to start unless `ACCESS_REQUEST_ENABLED=true` (only identities granted through the access-request flow get in) or the new `MCP_ENTRA_ALLOW_ANY_TENANT_IDENTITY=true` (every platform-authenticated tenant identity gets in, the old default). The request middleware applies the same rule. Deployments with a non-empty allowlist are unaffected.
 
 ## [1.16.1] — 2026-11-02
 

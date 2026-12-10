@@ -4,11 +4,11 @@ Checked against the integration candidate's workflow files on 2026-10-26.
 Workflow definitions describe triggers and effects; they do not prove that a fork has the secrets, publication rights or deployment targets
 needed to complete a run.
 
-The October 8 check reported the fork's `main` as protected; its October 1
-unprotected status is historical. Reviewed PRs and green applicable CI remain
-the project workflow policy. Inspect the exact active rules before claiming enforced checks;
-an upstream ruleset is not evidence of the fork's rules. See
-[development guidance](../../CLAUDE.md).
+The December 1, 2026 readback of the fork's `main` rules found a required
+pull request, resolved review threads, and six required checks on an
+up-to-date base. The active check list is available from
+`gh api repos/sirdanielm/canvas-mcp/rules/branches/main`. Project review and
+applicable CI follow the [development guidance](../../CLAUDE.md).
 
 ## Validation
 
@@ -40,6 +40,10 @@ version boundaries. Do not use CI-skipping markers to avoid required validation.
 | [publish-mcp.yml](publish-mcp.yml) | `v*` tag push; manual dispatch naming an existing tag | Tests/builds the Python package, publishes to PyPI, waits for PyPI visibility, then publishes to MCP Registry |
 | [deploy-prod.yml](deploy-prod.yml) | `v*` tag push; manual dispatch (job accepts `main` or `v*` refs) | Builds/pushes the container and deploys the configured production target |
 | [deploy-staging.yml](deploy-staging.yml) | Push to `staging`, excluding documentation/tool-only paths; manual dispatch | Builds/pushes the container and deploys the configured staging target |
+
+The SDM fork retired its copy of `staging` on November 25, 2026, after
+verifying zero recorded staging runs or deployments in the fork. Upstream
+retains the branch and its deployment workflow. [Successful upstream staging run](https://github.com/vishalsachdev/canvas-mcp/actions/runs/29817559984).
 
 `create-release.yml` does **not** edit README, push documentation commits or open
 a fallback PR. Update release documentation in the reviewed source change.

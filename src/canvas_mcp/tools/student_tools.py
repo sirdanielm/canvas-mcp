@@ -14,7 +14,34 @@ from ..core.cache import get_course_code, get_course_id
 from ..core.client import fetch_all_paginated_results, make_canvas_request
 from ..core.dates import format_date, parse_date
 from ..core.untrusted_content import fence_untrusted_inline
-from ..core.validation import validate_params
+from ..core.validation import numeric_id_error, validate_params
+
+
+def _planner_submission_status(submissions: Any) -> str:
+    """Status line for one Planner item, from its ``submissions`` object.
+
+    The Planner payload carries more than the ``submitted`` flag: work the
+    student was excused from, and work already graded without a Canvas
+    submission (in-class / on-paper items), both arrive with
+    ``submitted: false``. Collapsing those into "Not Submitted" tells the
+    student they owe work they do not owe, so — as in
+    ``get_my_submission_status`` — they get their own labels. An excuse also
+    explains a graded flag, so it wins over it. Canvas can also flag
+    unsubmitted work as both graded and missing (a zero entered with the
+    missing status); that work is still owed, so the explicit missing flag
+    wins over the graded one.
+    """
+    if not isinstance(submissions, dict):
+        return "❌ Not Submitted"
+    if submissions.get("submitted"):
+        return "✅ Submitted"
+    if submissions.get("excused"):
+        return "⏭️ Excused"
+    if submissions.get("missing"):
+        return "⚠️ Missing"
+    if submissions.get("graded"):
+        return "✅ Graded"
+    return "❌ Not Submitted"
 
 
 async def _fetch_planner_peer_reviews(
@@ -179,15 +206,11 @@ def register_student_tools(mcp: FastMCP) -> None:
             if not due_date or due_date > end_date:
                 continue
 
-            submissions = item.get("submissions")
-            submitted = isinstance(submissions, dict) and bool(
-                submissions.get("submitted")
-            )
             assignments.append({
                 "name": plannable.get("title", "Unnamed Assignment"),
                 "due_at": due_at,
                 "course_id": item.get("course_id"),
-                "submitted": submitted,
+                "status": _planner_submission_status(item.get("submissions")),
             })
 
         if not assignments:
@@ -204,7 +227,7 @@ def register_student_tools(mcp: FastMCP) -> None:
         for assignment in assignments:
             course_id = assignment["course_id"]
             course_display = await get_course_code(course_id) if course_id else "Unknown Course"
-            status = "✅ Submitted" if assignment["submitted"] else "❌ Not Submitted"
+            status = assignment["status"]
 
             output_lines.append(
                 f"• {fence_untrusted_inline(assignment['name'], 'assignment title')}\n"
@@ -273,32 +296,60 @@ def register_student_tools(mcp: FastMCP) -> None:
         # Canvas only knows whether work was submitted *to Canvas*. LTI/external
         # assignments (such as Gradescope) can be completed and graded there
         # while Canvas continues to return an unsubmitted local record.
-        # Keep those out of the missing/overdue bucket rather than reporting a
+        # Keep those out of the missing bucket rather than reporting a
         # false deadline breach.
         submitted = []
         missing = []
+        no_canvas_submission = []
         external_tools = []
 
         for assignment in assignments:
             submission = assignment.get("submission")
             is_submitted = submission and submission.get("submitted_at") is not None
-            is_external_tool = "external_tool" in assignment.get("submission_types", [])
+            submission_types = assignment.get("submission_types") or []
+            is_external_tool = "external_tool" in submission_types
 
-            if is_submitted:
+            if (
+                submission and submission.get("missing")
+                and not submission.get("excused") and not is_external_tool
+            ):
+                # Trust Canvas's explicit status, including manual missing
+                # overrides on non-excused graded/submitted work or work not yet due.
+                missing.append((assignment, "MISSING"))
+            elif is_submitted:
                 submitted.append(assignment)
             elif is_external_tool:
                 external_tools.append(assignment)
-            elif submission and submission.get("missing"):
-                # Canvas's own flag: false for on_paper/none types, graded or
-                # excused work; true when a teacher marks the work missing.
-                missing.append((assignment, "OVERDUE"))
             else:
-                missing.append((assignment, "NOT SUBMITTED"))
+                # No timestamp does not imply an outstanding obligation.
+                if submission and submission.get("excused"):
+                    status = "EXCUSED"
+                elif submission and submission.get("workflow_state") == "graded":
+                    status = "GRADED"
+                elif submission_types in (["on_paper"], ["none"]):
+                    status = "NO ONLINE SUBMISSION REQUIRED"
+                else:
+                    status = "NOT SUBMITTED"
+                no_canvas_submission.append((assignment, status))
 
         # Format output
         if missing:
             output_lines.append(f"⚠️  Missing Submissions ({len(missing)}):\n")
             for assignment, status in missing:
+                name = assignment.get("name", "Unnamed")
+                due_at = format_date(assignment.get("due_at")) if assignment.get("due_at") else "No due date"
+                course_name = assignment.get("_course_name", "")
+
+                output_lines.append(
+                    f"• {fence_untrusted_inline(name, 'assignment name')}\n"
+                    f"  {f'Course: {course_name}' if course_name else ''}\n"
+                    f"  Due: {due_at}\n"
+                    f"  Status: {status}\n"
+                )
+
+        if no_canvas_submission:
+            output_lines.append(f"\n📄  No Canvas Submission Recorded ({len(no_canvas_submission)}):\n")
+            for assignment, status in no_canvas_submission:
                 name = assignment.get("name", "Unnamed")
                 due_at = format_date(assignment.get("due_at")) if assignment.get("due_at") else "No due date"
                 course_name = assignment.get("_course_name", "")
@@ -456,6 +507,8 @@ def register_student_tools(mcp: FastMCP) -> None:
         my_id = me["id"]
 
         if assignment_identifier is not None:
+            if id_error := numeric_id_error(assignment_identifier=assignment_identifier):
+                return id_error
             if not course_identifier:
                 return (
                     "Error: assignment_identifier requires course_identifier "

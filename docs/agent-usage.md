@@ -41,17 +41,19 @@ Reduce tool overhead by setting a role-based profile. Only tools relevant to the
 
 ```
 # In .env:
-CANVAS_ROLE=student    # 52 tools by default (student + shared), 63 with every student write tool enabled
-CANVAS_ROLE=educator   # 97 tools by default, 99 with every gated tool enabled
-CANVAS_ROLE=all        # Default profile; 116 tools by default, 129 with all feature-gated tools enabled
+CANVAS_ROLE=student    # Student and shared tool groups
+# CANVAS_ROLE=educator # Educator and shared tool groups
+# CANVAS_ROLE=all      # Default role
 ```
 
 Or via CLI flag: `canvas-mcp-server --role student` (CLI flag takes precedence over env var).
+The loaded tool list also depends on the transport, feature flags and write
+allowlist. Inspect the live connection for its exact tool set.
 
 ## Operator write policy
 
 `ALLOWED_WRITE_TOOLS` controls which side-effect tools are registered. With the
-setting unset, HTTP is read-only and stdio retains its existing registered tools.
+setting unset, both HTTP and stdio are read-only.
 An empty value or `none` removes side-effect tools; an explicit list admits only
 those named. `all` excludes `execute_typescript`, which requires an explicit name
 and its separate feature flag. A missing tool is an operator boundary, not a
@@ -70,6 +72,10 @@ outside the main server's tool manifest. A GET request writes only bound Sheets
 coordination metadata and private local intent receipts; it writes no Canvas
 data and does not change EDIT proposals. These controls grant no publication
 authority; retain the separate enablement, exact approval and readback gates.
+
+For an approved full-credit paper checklist correction to a posted zero with
+a null Canvas attempt, use the separate owner connection and its saved review.
+See [manual paper-credit reconciliation](sdm-gradebook-workflow.md#manual-paper-credit-reconciliation).
 
 ## Tool Categories
 
@@ -279,6 +285,12 @@ Advanced tools for bulk operations and custom logic.
 > effects; existing authorization remains valid. A local sandbox or dry-run
 > option does not establish authorization.
 
+Captured raw stdout/stderr bytes have a shared 1 MiB cap. Overflow and timeout
+return bounded diagnostics and stop the owned process. Container cleanup checks
+per-run ownership and independent absence; `HELD/UNKNOWN` cleanup requires
+inspection of that run. Earlier effects may already exist, so reconcile targets
+before another execution.
+
 ## When to Use What
 
 | Scenario | Recommended Approach | Why |
@@ -392,11 +404,20 @@ Announcement deletion tools refuse ordinary discussions and records Canvas does
 not explicitly identify as announcements, including when confirming a preview.
 ```
 
+Announcement `title_regex` selection runs outside the MCP event loop with a
+two-second deadline for the complete selection. It allows 512 pattern characters,
+4,096 characters per title, 131,072 total title characters and 5,000 candidates;
+serialized input/output and concurrent workers are also bounded. Any failure
+holds the whole selection without deletion or a partial preview. Narrow the
+criteria and request a fresh preview when necessary; a held confirmation does
+not authorize replay. See the [tool contract](../tools/README.md#delete_announcements_by_criteria).
+
 ### Educator: Guarded Edits (pages, assignments, discussions, syllabus)
 ```
 To change one fragment without reverting anyone else's edits:
    → edit_page_content(course_id, "week-1", find="Monday 2pm", replace="Tuesday 3pm",
                        expect_updated_at="<updated_at you read>")
+Read the page timestamp with get_page_details before each edit.
 The tool fetches the object, refuses (writing nothing) if it changed since
 you read it, if find matches 0 or 2+ times, or if a `require` string is
 missing; then writes once and reads back. Success means the read-back proves
@@ -661,3 +682,25 @@ student in another is not anonymous in the second.
 - **Student Guide:** https://canvas-mcp.illinihunt.org/student-guide.html
 - **Educator Guide:** https://canvas-mcp.illinihunt.org/educator-guide.html
 - **Development Guide:** [CLAUDE.md](../CLAUDE.md)
+
+
+## Prepared draft-content profile
+
+Use the separate `--draft-content-only` profile only after normal operator
+qualification. Its three entry-key-only tools inspect/apply prepared assignments
+and apply unpublished SubHeader or Assignment module items; they are not general
+Canvas writers. Missing canonical values, changed inventories, reused intent,
+uncertain sends and failed independent readback hold rather than retry. Existing
+assignment edits preserve points/groups/dates and accept name/description only.
+Section-specific due settings and module completion requirements are unsupported.
+Keep exact grade pushes and any Published-status changes behind their separate
+user gates. See [the full contract](draft-content-foundation.md).
+
+
+## Scoped module authoring
+
+The separate `--module-authoring-only` profile supports exact draft item inserts
+and narrow unpublished item edits inside either parent publication state.
+Publishing requires a separate preview, exact client approval and explicit
+operator admission; draft-containing module publication is unsupported.
+See [the profile contract](module-authoring-profile.md).
