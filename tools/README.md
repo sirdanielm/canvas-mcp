@@ -11,6 +11,11 @@ receipts; it does not write Canvas or change EDIT proposals. These controls
 provide no publication authority; grade and comment delivery retain their
 separate enablement, exact approval and readback requirements.
 
+The optional gradebook checklist connection exposes four score commands
+for the exact approved paper review. Use its
+[manual paper-credit procedure](../docs/sdm-gradebook-workflow.md#manual-paper-credit-reconciliation)
+for command signatures, status and reconciliation.
+
 ## Table of Contents
 
 - [Student Tools](#student-tools)
@@ -106,7 +111,7 @@ Check your submission status across assignments.
 "What haven't I turned in yet?"
 ```
 
-**Returns:** Submitted and missing assignments, with overdue items flagged.
+**Returns:** Submitted assignments, Canvas-flagged missing work, external-tool assignments, and items with no Canvas submission recorded. The last group distinguishes graded, excused, and no-online-submission-required work from work not yet submitted; a missing timestamp alone does not mean work is missing.
 
 ---
 
@@ -437,7 +442,7 @@ neither listed nor callable by name.
 
 | Value | Effect |
 |---|---|
-| unset | HTTP transport: no side-effect tools (read-only). stdio: every registered tool, as before |
+| unset | No side-effect tools on either transport (read-only). Local stdio servers were unrestricted before this change; set the tools you use |
 | set but empty (blank, spaces, only commas) | Same as `none` |
 | `none` | No side-effect tools on either transport |
 | `all` | Every Canvas-write and local-write tool, but not `execute_typescript` |
@@ -451,8 +456,8 @@ When any tool is withheld, the server's MCP instructions say so, so the
 assistant can tell the user that the deployment withholds the tool on purpose
 rather than treating it as a missing feature. A read-only server says it is
 read-only (on HTTP it also says the user can run Canvas MCP locally to make
-changes); a server with a short allowlist names the tools it allows. A stdio
-server with the allowlist unset adds no instructions.
+changes); a server with a short allowlist names the tools it allows. With the
+allowlist unset, a stdio server is read-only too and says so.
 
 Why it exists: an assistant can be steered by instructions planted in
 student-written content. Previews and confirmation tokens bind a write to the
@@ -1147,7 +1152,10 @@ details are provenance-fenced as untrusted data in the tool output.
 ### Grading & Rubrics
 
 #### `create_rubric`
-Create a new rubric in a course, optionally associating it with an assignment.
+Create a new rubric in a course, optionally attaching it to an assignment that has no rubric.
+The tool checks the assignment before writing and refuses creation if it finds
+rubric metadata or cannot verify the assignment. Use `update_rubric` to edit
+the attached rubric.
 
 Uses bracket-notation form-data encoding required by the Canvas rubric API.
 
@@ -1155,7 +1163,7 @@ Uses bracket-notation form-data encoding required by the Canvas rubric API.
 - `course_identifier`: Course code or ID
 - `title`: Rubric title
 - `criteria`: JSON string defining criteria (see example below)
-- `assignment_id` (optional): Assignment ID to immediately associate the rubric with
+- `assignment_id` (optional): Numeric ID of an assignment that has no rubric
 - `use_for_grading` (optional): Use rubric for grade calculation when associating (default: false)
 - `reusable` (optional): Make rubric reusable across courses (default: false)
 - `free_form_criterion_comments` (optional): Allow free-form comments per criterion (default: false)
@@ -1433,7 +1441,7 @@ Check whether a specific campus login ID is enrolled in a course. Answers a rost
 > **A token without roster rights does not fail loudly.** Canvas returns HTTP 200 with the full roster and silently omits `login_id`/`sis_user_id` from every user, so the identifier can never match. This tool detects that and answers **INDETERMINATE**, never "no" — permission-blindness is not absence. To ask about *yourself*, use [`get_my_enrollments`](#get_my_enrollments) instead, which needs no roster permission.
 
 **Parameters:**
-- `course_identifier`: Course code, numeric ID, or SIS ID
+- `course_identifier`: Course code, name, numeric ID, or SIS ID (an SIS ID outside your course list needs the `sis_course_id:` prefix)
 - `net_id`: The person's campus login ID — a NetID (UIUC), uniqname (UMich), campus ID, or the full email-style Canvas login. Matched case-insensitively against `login_id`, then `sis_user_id`. **Not** a display name.
 - `role` (optional): Enrollment type that satisfies the check — `student` (default), `teacher`, `ta`, `observer`, `designer`, or `any`
 - `active_only` (optional): Only count active enrollments (default `true`)
@@ -1895,6 +1903,14 @@ Delete announcements matching criteria such as age or title patterns.
 
 **Returns:** The matched list with a token; the token is bound to that exact match set, so if the listing drifts before you confirm, the call refuses instead of deleting something you never saw.
 
+`title_regex` retains Python case-insensitive matching in an isolated worker.
+The complete selection has a two-second deadline, a 512-character pattern limit,
+and caps of 4,096 characters per title, 131,072 total title characters and 5,000
+candidate titles. Serialized input is capped at 1 MiB and worker output at
+64 KiB; at most two regex workers run concurrently. A limit, invalid pattern,
+busy worker pool or timeout refuses the whole selection with no preview or
+deletion. Narrow the criteria and obtain a fresh preview after a held confirmation.
+
 ---
 
 ### Page Management
@@ -2118,6 +2134,10 @@ See also the `ENABLE_DATA_ANONYMIZATION` setting in the [usage guidelines](#for-
 HTTP statistics describe only the current request; they never include another
 caller's activity. Local stdio statistics cover the local server session.
 Get the server's current data anonymization configuration and statistics.
+Counts describe retained pseudonym mappings, not lifetime unique students.
+Retention is limited to 4,096 entries per scope and skips IDs over 64 characters
+or prefixes over 32 characters. Eviction and clearing preserve deterministic
+hash-derived identities; each call uses its requested prefix.
 
 **Parameters:** none
 
@@ -3053,7 +3073,13 @@ await bulkGrade({
 });
 ```
 
-**Returns:** Combined stdout and stderr from execution, or error message if failed.
+**Returns:** Captured stdout/stderr raw bytes share a 1 MiB limit; failures return
+an error with bounded diagnostics. Response headings and UTF-8 replacement
+characters can make the rendered response larger. Overflow terminates the owned execution. Timeout,
+cancellation and output overflow do not roll back earlier writes or authorize a
+retry; reconcile the original targets first. Abnormal container cleanup removes
+only an ownership-verified immutable ID and checks absence. Uncertain cleanup is
+reported as `HELD/UNKNOWN` with the run reference.
 
 **Platform Support:**
 - **Local sandbox (default without a container runtime)**: Runs `node` directly under its permission model. Needs Node.js 22.18 or later; on an older Node the tool refuses to run and says why. TypeScript goes through Node's type stripping, so import types with `import type` and avoid enums and namespaces.
@@ -3144,3 +3170,25 @@ Some Canvas API endpoints have bugs or design issues that prevent certain operat
 ## Canvas OAuth scopes
 
 For scoped Developer Key pilots, see the [endpoint scope inventory and validation matrix](oauth/README.md). This documents current API calls; it does not add OAuth infrastructure or replace personal API-token authentication.
+
+
+## Separate prepared draft-content profile
+
+The opt-in educator/stdio `--draft-content-only` profile is separate from the
+default tool catalog and existing `--draft-modules-only` mode. It registers only
+`inspect_prepared_draft_assignment` (read), `apply_prepared_draft_assignment`
+(write), and `apply_prepared_draft_module_item` (write). Each accepts only an
+`key` into an operator-owned, SHA-256-pinned prepared manifest. An explicit
+subset of the two writers must be allowlisted. No default tool is added or enabled.
+See [the foundation contract](../docs/draft-content-foundation.md) for required
+creation metadata, replay holds, independent readback and unsupported operations.
+
+
+## Separate scoped module authoring profile
+
+`--module-authoring-only` registers local `module_authoring_status`, exact
+`inspect_module_authoring`, and operator-admitted `add_draft_module_item` /
+`edit_draft_module_item`. Optional `prepare_module_publication` and
+`confirm_module_publication` support only container publication with no draft
+children, behind a distinct client approval prompt and operator allowlist.
+No generic writer is exposed. See [the profile contract](../docs/module-authoring-profile.md).

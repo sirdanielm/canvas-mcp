@@ -15,6 +15,12 @@ operations remains unimplemented.
 
 ## Everyday use
 
+“Update the gradebook” means refresh **Core GET** and **Adv GET** in the central
+FDHS Chemistry workbook. The worker reads both courses from Canvas. The private
+Canvas library retains a dated copy for file intake, audit and recovery. An
+archive capture alone does not update the Sheet. When both are requested, verify
+the workbook receipt and the library capture separately.
+
 | Surface | What is available |
 | --- | --- |
 | This source tree | Protected GET-only worker, native EDIT review, Desktop/menu controls, private Canvas snapshots, export-based full sync, exact score preview/push, and a separately enabled comment lane. |
@@ -216,21 +222,41 @@ identities or criteria remain held. A missing scan is not proof of no paper work
 and a check mark is not permission to invent a score. Save the private evidence
 and target mapping; source acceptance and delivery need separate approvals.
 
-A separately installed checklist score publisher can correct a posted zero
-when the teacher accepts the exact paper evidence and points. It preserves the
-observed null Canvas attempt. The private owner binds each target to its
-approved review, checks the authenticated teacher, active enrollment, current
-grade and prior sends, and applies the existing protected-target policies.
-The client can select only an admitted review or an operation belonging to it.
-See the [owner configuration](operational-source-boundaries.md#owner-policy).
+The separately installed checklist score publisher handles a graded, posted
+zero on a published points assignment when the teacher approves full credit
+for the exact paper evidence. It preserves the observed null Canvas attempt
+and submission timestamp. The private owner binds each target to one approved
+review and rechecks the authenticated teacher, active enrollment, current
+grade, protected fields and prior sends. Use the [exclusive owner profile](operational-source-boundaries.md#checklist-score-profile).
 
-Verify the native score receipt and independently read the score, posting state,
-attempt, comments and submission history. Canvas can increment the version in
-its submission preview URL after a grade change. Verify that the link in the
-submission and its history still names the same origin, course, assignment and
-student, and that the version stayed fixed or advanced exactly once. Retain the
-preimages and the observed result. Use the original operation for reconciliation
-after an uncertain send. Close the scoped publisher after delivery.
+Use the course alias configured on the checklist connection. Preparation takes
+the saved review ID. Confirmation, status and reconciliation take the ID of the
+prepared operation.
+
+| Command | Effect |
+| --- | --- |
+| `prepare_gradebook_push(course, review_id)` | Save the preview for one admitted review in the private ledger. This step sends no grade. |
+| `confirm_gradebook_push(course, operation_id, confirmation_token)` | Submit the exact approved operation once. |
+| `get_gradebook_push_status(course, operation_id)` | Read the saved receipt for the same operation. |
+| `reconcile_gradebook_push(course, operation_id)` | Read Canvas and reconcile the private receipt for the original operation. |
+
+If a send is uncertain, inspect its receipt and reconcile the original operation.
+All four commands check that the release is active, including status and
+reconciliation. Once a release is closed, its retained private receipt and audit
+are the source for historical verification. The [November 25 qualification](goals-and-status.md#november-25-checklist-score-qualification)
+records one such closure.
+
+The private owner compares the independent Canvas readback twice, once against
+the original observation and once against the final observation before sending.
+Each comparison checks the approved score and verifies that posting state,
+attempt and comments stayed unchanged. The preview URL in the submission and
+every history entry must keep the same origin, course, assignment and recipient.
+Both comparisons must agree on whether its version stayed fixed or advanced
+by one. Canvas's `seconds_late` counter can increase if the change fits the
+time between reads, a cached due date is present and neither observation has
+a late-time override.
+The native score receipt, both pre-send observations and the readback together
+provide the audit record.
 
 ## Grade preview and confirmed push
 
@@ -381,6 +407,52 @@ replace the legacy inbox-envelope route above. See the
 
 ## Private artifacts and recovery
 
+### U3 feedback prepared for later comment delivery
+
+`UNIT3_FEEDBACK` uses the existing comment-only publisher and its exact preview,
+approval, one-use operation, protected-state comparison and independent readback.
+It does not use a score push or the Unit 2 compact-feedback formatter. Preserve
+the canonical U3 feedback text; never generate it from a summary or a numeric
+total. Commenting can affect visibility under Canvas's existing posting policy,
+so the final current-state review must check that policy too.
+
+For offline preparation, `stage_u3_feedback_export.py` consumes only an explicit
+closed JSON export on stdin, with the export owner's exact byte hash:
+
+```sh
+python scripts/stage_u3_feedback_export.py \
+  --expected-sha256 <exact-private-export-sha256> \
+  --output-dir <new-private-output-directory> < <private-export.json>
+```
+
+The input contract is `CANVAS_U3_FEEDBACK_STAGING_INPUT_V1`, with a `cases` array.
+Every case supplies the genuine `U3_EXACT_RETENTION_V1` envelope, matching Review
+findings, original producer file reference, and final exact-store/projection
+source references. Optional `feedback` retains exact full text, the decision
+digest, criterion/observation JSON pointers and full-response file references.
+An optional `target` retains exact origin/course/assignment/student/attempt and
+submitted time. Missing feedback or target stays held; do not infer a join from
+packet labels or copy an unrelated legacy feedback grid.
+
+The tool writes only an immutable private receipt and prints aggregate metadata.
+It preserves case order, incomplete cases and original text, creates no publisher
+inbox proposal/token and performs no Canvas/Sheet/network action. All results
+remain `HELD_UNAPPROVED`. Private receipt writing requires POSIX ownership and
+directory-fsync support; unsupported platforms hold before creating output.
+Pure closed-export validation remains portable. The native owner's final pinned source/commit and
+response verification, actual identity/attempt, distinct QC, teacher comment
+acceptance and fresh Canvas posting-state checks are separate prerequisites.
+Python's staging digest is not the Apps Script producer's record hash. Candidate
+source pins or a saved approval flag do not authenticate a native result.
+
+`stage_comment_connection.py` separately prepares a **disabled** comment-only
+connection proposal from explicit injected configuration and source/runtime/
+state/owner metadata. It neither reads ambient settings nor installs, reconnects
+or starts a server. Default proposals omit confirmation; even explicit
+confirmation review leaves the proposal disabled. Actual operator adoption must
+preserve the original durable state/history and current reader/runtime bindings;
+never replace an unknown wrapper default with a guessed state directory.
+
 Keep `local_gradebooks/` ignored: directories 0700, files 0600. Preserve snapshots,
 reviews, exports, receipts and the FULL-synchronous ledger. Never clear uncertain
 rows or locks to permit another send. Report aggregates only. Bootstrap scripts
@@ -396,6 +468,17 @@ Use fictional controlled transports; no real student write is needed to test:
 .venv/bin/mypy src/
 node --test tests/gradebook_menu_overlay.test.mjs
 ```
+
+On POSIX, run `python -m pytest -q tests/test_gradebook_stdio_command.py` to test
+the gradebook server over MCP stdio against an in-process mock Canvas transport.
+The test verifies one score write and one comment write at the fictional
+destination. It restarts the server to verify readback and checks that replaying
+consumed confirmations adds no writes.
+
+For the separate checklist path, run
+`python -m pytest -q tests/test_gradebook_checklist_registration.py tests/test_checklist_score_readback.py`.
+These fictional tests cover profile admission, activation withdrawal, exact
+target routing and protected readback, including allowed preview URL changes.
 
 Tests, source synchronization and old activation receipts do not establish live
 READY, fresh source, teacher approval or delivery. Preserve the exact result of

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "name": "canvas-mcp",
-  "version": "1.16.1",
+  "version": "1.19.0",
   "description": "MCP server for Canvas Learning Management System API",
   "categories": [
     {
@@ -157,7 +157,7 @@
           "description": "Course code or ID to filter (optional)"
         }
       ],
-      "returns": "Submitted and missing assignments, with overdue items flagged",
+      "returns": "Submitted assignments, Canvas-flagged missing work, external-tool assignments, and items with no Canvas submission recorded (graded, excused, no-online-submission-required, or not yet submitted)",
       "examples": [
         "Have I submitted everything?",
         "Show me my submission status for BADM 350"
@@ -1213,12 +1213,12 @@
           "description": "Maximum execution time in seconds"
         }
       ],
-      "returns": "Combined stdout/stderr from execution",
+      "returns": "Captured raw stdout/stderr bytes share a 1 MiB cap; rendered response size may be larger. Overflow or timeout returns bounded diagnostics and stops owned execution. Earlier effects may remain; reconcile before retry.",
       "examples": [
         "Grade all 90 notebook submissions using bulk grading",
         "Send reminders to all students who haven't submitted"
       ],
-      "notes": "Use search_canvas_tools first to discover available imports. Best for 30+ items."
+      "notes": "Use search_canvas_tools to discover imports. Requires explicit execution enablement and authorization for intended effects. Abnormal container cleanup verifies ownership and absence; ambiguous evidence remains HELD/UNKNOWN."
     },
     {
       "name": "check_enrollment",
@@ -1671,7 +1671,7 @@
     {
       "name": "associate_rubric",
       "category": "educator",
-      "description": "Associate an existing rubric with an assignment.",
+      "description": "Associate an existing rubric with an assignment, replacing any current association. Use update_rubric for edits.",
       "parameters": [
         {
           "name": "course_identifier",
@@ -1961,7 +1961,7 @@
     {
       "name": "create_rubric",
       "category": "educator",
-      "description": "Create a new rubric in a course, optionally associating it with an assignment.",
+      "description": "Create a new rubric in a course, optionally attaching it to an assignment with no rubric. Use update_rubric to edit an existing rubric.",
       "parameters": [
         {
           "name": "course_identifier",
@@ -1985,7 +1985,7 @@
           "name": "assignment_id",
           "type": "string | integer",
           "required": false,
-          "description": "Optional assignment ID to immediately associate the rubric with"
+          "description": "Optional numeric ID of an assignment that has no rubric"
         },
         {
           "name": "use_for_grading",
@@ -2018,7 +2018,7 @@
     {
       "name": "update_rubric",
       "category": "educator",
-      "description": "Safely replace an existing rubric after preview and confirmation.",
+      "description": "Edit an existing rubric's title, descriptions, or points after preview and confirmation.",
       "parameters": [
         {
           "name": "course_identifier",
@@ -2161,7 +2161,7 @@
           "name": "criteria",
           "type": "object",
           "required": true,
-          "description": "Dict with keys: title_contains, older_than (ISO), newer_than (ISO), title_regex"
+          "description": "Dict with keys: title_contains, older_than (ISO), newer_than (ISO), title_regex; title_regex uses Python case-insensitive matching with a two-second selection deadline, 512 pattern characters, 4096 characters per title, 131072 total title characters and 5000 candidates. Input/output and concurrency are bounded; failures produce no preview or deletion."
         },
         {
           "name": "limit",
@@ -2601,7 +2601,7 @@
       "category": "educator",
       "description": "Get current data anonymization status and statistics.",
       "parameters": [],
-      "returns": "Current anonymization configuration and statistics",
+      "returns": "Current anonymization configuration and retained mapping count (maximum 4096), not lifetime unique students; HTTP statistics cover only this request.",
       "examples": [
         "Is data anonymization enabled on this server?"
       ]
@@ -4723,5 +4723,70 @@
       "Access data outside user permissions",
       "Bypass Canvas API rate limits"
     ]
+  },
+  "separate_profiles": {
+    "draft_content": {
+      "startup_flag": "--draft-content-only",
+      "role": "educator",
+      "transport": "stdio",
+      "default_catalog": false,
+      "documentation": "docs/draft-content-foundation.md",
+      "tools": [
+        {
+          "name": "inspect_prepared_draft_assignment",
+          "effect": "READ",
+          "parameters": {
+            "key": "string"
+          }
+        },
+        {
+          "name": "apply_prepared_draft_assignment",
+          "effect": "CANVAS_WRITE",
+          "parameters": {
+            "key": "string"
+          }
+        },
+        {
+          "name": "apply_prepared_draft_module_item",
+          "effect": "CANVAS_WRITE",
+          "parameters": {
+            "key": "string"
+          }
+        }
+      ]
+    },
+    "module_authoring": {
+      "startup_flag": "--module-authoring-only",
+      "role": "educator",
+      "transport": "stdio",
+      "default_catalog": false,
+      "documentation": "docs/module-authoring-profile.md",
+      "tools": [
+        {
+          "name": "module_authoring_status",
+          "effect": "READ"
+        },
+        {
+          "name": "inspect_module_authoring",
+          "effect": "READ"
+        },
+        {
+          "name": "add_draft_module_item",
+          "effect": "CANVAS_WRITE"
+        },
+        {
+          "name": "edit_draft_module_item",
+          "effect": "CANVAS_WRITE"
+        },
+        {
+          "name": "prepare_module_publication",
+          "effect": "READ"
+        },
+        {
+          "name": "confirm_module_publication",
+          "effect": "CANVAS_WRITE"
+        }
+      ]
+    }
   }
 }

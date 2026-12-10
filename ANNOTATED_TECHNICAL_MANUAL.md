@@ -1,6 +1,7 @@
 # Annotated technical manual
 
-Source links and setup facts refreshed November 3, 2026 against `113727e`.
+Source links and setup facts refreshed November 3, 2026, including HTTP, execution,
+regex-selection and pseudonym-retention security boundaries.
 The [earlier source map](https://github.com/sirdanielm/canvas-mcp/blob/113727e58a198fdcee35dacd4d48d9a131f5de5e/ANNOTATED_TECHNICAL_MANUAL.md)
 retains its dated review basis. This is a guide to consequential functions, not an exhaustive code
 review or evidence of installation. [CLAUDE.md](CLAUDE.md) owns development rules;
@@ -25,9 +26,10 @@ separate facts.
 
 | Function and source | Input → result; connection and annotation |
 | --- | --- |
-| [`main`](src/canvas_mcp/server.py#L577) | CLI arguments/environment → configured server. Parses `--help` before loading configuration; validates transport/auth, registers tools, applies write policy and starts serving. Ordinary startup is a live service operation. |
-| [`register_all_tools`](src/canvas_mcp/server.py#L439) | FastMCP instance + role → registrations. Installs result contracts, shared tools, role-specific tools and resources. A registered tool can still be removed by policy. |
-| [`resolve_tool_policy`](src/canvas_mcp/core/tool_policy.py#L222) | Raw `ALLOWED_WRITE_TOOLS` + transport → policy or error. Unset HTTP defaults to no writes; unset stdio retains legacy behavior. Explicit `none` is the safe read-only choice. |
+| [`main`](src/canvas_mcp/server.py#L662) | CLI arguments/environment → configured server. Parses `--help` before loading configuration; validates transport/auth, registers tools, applies write policy and starts serving. Ordinary startup is a live service operation. |
+| [`RequestBodyLimitMiddleware.__call__`](src/canvas_mcp/server.py#L184) | HTTP stream → complete bounded body or fixed error before credentials/MCP parsing. Caps general requests at 1 MiB and the public confirmation form at 8 KiB; preserves disconnect/lifespan behavior. Source repair is separate from installed adoption. |
+| [`register_all_tools`](src/canvas_mcp/server.py#L524) | FastMCP instance + role → registrations. Installs result contracts, shared tools, role-specific tools and resources. A registered tool can still be removed by policy. |
+| [`resolve_tool_policy`](src/canvas_mcp/core/tool_policy.py#L222) | Raw `ALLOWED_WRITE_TOOLS` + transport → policy or error. An unset allowlist defaults to read-only on both HTTP and stdio. Set `none` to select read-only explicitly. |
 | [`apply_tool_policy`](src/canvas_mcp/core/tool_policy.py#L313) | Registered server + policy → removed tool names. Removes disallowed side-effect tools; unknown effect classifications fail closed when policy is enforced. This is not the separate gradebook push gate. |
 | [`validate_params`](src/canvas_mcp/core/validation.py#L355) | Tool decorator → asynchronous argument-validation wrapper. Uses `validate_parameter` before invoking the tool. This checks shape/type, not academic correctness or human permission. |
 | [`make_canvas_request`](src/canvas_mcp/core/client.py#L491) | Method/path/parameters/payload → decoded result or explicit failure. Resolves per-request versus stdio credentials, rejects path smuggling, bounds concurrency, classifies write outcomes and applies endpoint-specific anonymization. Mutation calls require their owning tool's authorization. |
@@ -35,18 +37,28 @@ separate facts.
 | [`ConfirmationGuard.fingerprint`](src/canvas_mcp/core/write_confirmation.py#L126) | Exact preview fields → caller-bound digest. Length-prefixes fields; tokens must remain bound to the same caller, target and content. |
 | [`ConfirmationGuard.claim`](src/canvas_mcp/core/write_confirmation.py#L252) | Token + fingerprint → owning claim or error. Single-use process-local reservation; `ConfirmationClaim.finish` releases only a proven non-dispatch/rejection. Uncertain writes remain spent. A token is not proof a teacher approved. |
 | [`initializeCanvasClient`](src/canvas_mcp/code_api/client.ts#L31) / [`fetchAllPaginated`](src/canvas_mcp/code_api/client.ts#L257) | Explicit URL/token/config → TypeScript client; endpoint → complete list. Independent direct-HTTP path with its own validation, pagination and request rules. Keep execution disabled unless separately commissioned. |
+| [`_collect_process_output`](src/canvas_mcp/tools/code_execution.py#L74) | Owned subprocess → concurrently drained, bounded stdout/stderr or explicit failure. Stops and reaps on overflow, timeout or cancellation; abnormal container cleanup separately verifies ownership and absence. Earlier writes may still exist. |
+| [`_bounded_title_regex_matches`](src/canvas_mcp/tools/discussions.py#L82) | Pattern + complete candidate titles → boolean match set or hold. Isolated Python matching has a shared two-second deadline and size/concurrency limits; no partial preview or deletion on failure. |
+| [`generate_anonymous_id`](src/canvas_mcp/core/anonymization.py#L234) | Canvas ID + requested prefix → deterministic hash label. Retention is bounded by entry and string limits, scoped to stdio or the current HTTP request; eviction does not change identity. |
 
 Representative tests: [Python transport](tests/core/test_client.py),
 [transport state machine](tests/core/test_client_state_machine.py),
 [write policy](tests/security/test_tool_policy.py),
-[confirmation claims](tests/security/test_confirmation_claims.py), and
+[HTTP request and key boundaries](tests/security/test_http_request_limits.py),
+[confirmation claims](tests/security/test_confirmation_claims.py),
+[subprocess bounds](tests/security/test_subprocess_output_limits.py),
+[owned container cleanup](tests/security/test_owned_container_cleanup.py),
+[regex bounds](tests/security/test_announcement_regex_limits.py),
+[pseudonym retention](tests/security/test_anonymization_cache_bounds.py), and
 [TypeScript tests](tests/code_api).
 
 ## Function map: private gradebook and worker
 
 | Function and source | Input → result; connection and annotation |
 | --- | --- |
-| [`gradebook.server.create_server`](src/canvas_mcp/gradebook/server.py#L39) | Dedicated client/store/course map and gates → full `canvas-gradebook` MCP profile. Legacy score/comment confirmation requires separate `enable_push`/`enable_comments`; legacy previews and reconciliation remain available. Owner-configured text releases need `enable_qualified_comments` and a qualified release map. The launcher also offers a separate fixed read-only profile. |
+| [`gradebook.server.create_server`](src/canvas_mcp/gradebook/server.py#L45) | Builds the ordinary gradebook profile or the exclusive checklist profile. In the ordinary profile, legacy previews and reconciliation are available. Score confirmation uses `enable_push` and comment confirmation uses `enable_comments`. Qualified text tools require `enable_qualified_comments` and a release map supplied directly or by a factory. The launcher also offers a separate fixed read-only profile. |
+| [`register_checklist_score_tools`](src/canvas_mcp/gradebook/checklist_registration.py#L61) | Routes preparation, confirmation, status and reconciliation to one private owner. The target guard reloads the saved review, checks its single assignment and recipient against the requested target, and rechecks the source and protected-target classifiers. |
+| [`validate_checklist_score_readback`](src/canvas_mcp/gradebook/checklist_score_readback.py#L104) | Compares one pre-send observation with the independent post-send observation. Returns the preview-version change after verifying the score and protected fields, or raises on a mismatch. The private owner checks agreement across both pre-send observations and retains the send receipt. |
 | [`GradebookClient.snapshot`](src/canvas_mcp/gradebook/client.py#L127) | Course ID → complete normalized snapshot. Dedicated GET-only methods retain exact identities only in private artifacts. One deadline covers discovery, pagination and rate-limit waits; partial snapshots are rejected. |
 | [`Store.save`](src/canvas_mcp/gradebook/store.py#L22) / [`Store.load`](src/canvas_mcp/gradebook/store.py#L50) | Kind + artifact or digest → immutable private file/reference or verified artifact. Digest-checked storage is provenance, not live freshness or teacher acceptance. |
 | [`compare_edits`](src/canvas_mcp/gradebook/model.py#L174) | Trusted baseline + fresh snapshot + proposed edits → classified review. Separates eligible changes, no-ops and review-required cases. It neither grades work nor sends updates. |
@@ -94,7 +106,9 @@ Reviewed score publication (separately enabled)
   → verified outcome; uncertain result → Publisher.reconcile, never blind resend
 ```
 
-Registration and policy happen at startup; they are not repeated by each tool.
+Startup selects the registered tools. The checklist profile also checks that
+its release is active before each call reaches the private owner, including
+status and reconciliation. See the [checklist procedure](docs/sdm-gradebook-workflow.md#manual-paper-credit-reconciliation).
 The refresh worker and publisher share private artifact contracts, not mutation
 authority. General MCP confirmation tokens and gradebook operation tokens are
 also different mechanisms. Never substitute one service's token/gate for another.
@@ -143,8 +157,8 @@ proofs have a separately pinned Lean/Java/TLC toolchain; follow
   token; callers supply `X-Canvas-Token` through the configured authentication
   boundary. Do not use `--test` as an offline check: it contacts Canvas.
 - For a separately authorized read-only server, explicitly set
-  `ALLOWED_WRITE_TOOLS=none` and keep code execution disabled. An unset stdio
-  allowlist is not read-only. Do not broaden an installed deployment's allowlist.
+  `ALLOWED_WRITE_TOOLS=none` and keep code execution disabled. An unset allowlist also defaults to
+  read-only on stdio and HTTP. Do not broaden an installed deployment's allowlist.
 - Gradebook launchers use separate local bindings, artifacts and optional Keychain
   dependencies. Follow the [gradebook runbook](docs/sdm-gradebook-workflow.md)
   and [worker runbook](docs/sdm-gradebook-worker.md); a repository update is not an

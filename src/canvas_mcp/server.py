@@ -34,7 +34,11 @@ from .core.credentials import (
 )
 from .core.logging import log_error, log_info, log_warning
 from .core.tool_policy import (
+    TOOL_EFFECTS,
+    Effect,
+    ToolPolicy,
     ToolPolicyError,
+    Transport,
     apply_tool_policy,
     policy_notice,
     resolve_tool_policy,
@@ -77,6 +81,11 @@ from .tools import (
     register_student_tools,
     register_student_write_tools,
 )
+from .tools.draft_content import PreparedAssignments, register_draft_content_tools
+from .tools.module_authoring import READERS as MODULE_READERS
+from .tools.module_authoring import WRITERS as MODULE_WRITERS
+from .tools.module_authoring import ModuleAuthoring, register_module_authoring_tools
+from .tools.modules import register_draft_module_tools
 
 
 async def _send_json_error(send: Any, status: int, message: str) -> None:
@@ -97,6 +106,18 @@ async def _send_json_error(send: Any, status: int, message: str) -> None:
 # token. 8 KiB is far more than that and far less than a useful memory-pressure
 # lever for an unauthenticated caller.
 _MAX_PUBLIC_BODY_BYTES = 8 * 1024
+# MCP arguments are JSON, not file uploads. Bound the entire request before
+# authentication side effects or MCP parsing; larger batches must be split.
+# A completed request retains at most this buffer plus its final bytes copy.
+_MAX_HTTP_BODY_BYTES = 1024 * 1024
+
+
+class _RequestDisconnected(Exception):
+    """The caller disconnected before supplying a complete request."""
+
+
+class _InvalidRequestBody(Exception):
+    """The transport supplied an invalid body frame."""
 
 
 def _declared_content_length(headers: Any) -> int | None:
@@ -119,28 +140,98 @@ async def _read_body(receive: Any, max_bytes: int | None = None) -> bytes | None
     the public route is unauthenticated, the accumulated bytes are dropped rather
     than kept for a request that will be rejected anyway.
     """
-    chunks: list[bytes] = []
-    total = 0
+    body = bytearray()
     while True:
         msg = await receive()
+        if msg.get("type") == "http.disconnect":
+            raise _RequestDisconnected
+        if msg.get("type") != "http.request":
+            raise _InvalidRequestBody
         chunk = msg.get("body", b"")
-        if max_bytes is not None:
-            total += len(chunk)
-            if total > max_bytes:
-                return None
-        chunks.append(chunk)
+        if type(chunk) is not bytes:
+            raise _InvalidRequestBody
+        if max_bytes is not None and len(body) + len(chunk) > max_bytes:
+            return None
+        # Empty/tiny frames must not create an unbounded list of chunk objects.
+        body.extend(chunk)
         if not msg.get("more_body", False):
             break
-    return b"".join(chunks)
+    return bytes(body)
+
+
+def _validated_body_length(headers: Any) -> int | None:
+    """Reject ambiguous framing and parse a decimal byte count without big ints."""
+    lengths = []
+    transfer_encoding = False
+    for name, value in headers or []:
+        if name.lower() == b"content-length":
+            lengths.append(value.strip())
+        elif name.lower() == b"transfer-encoding":
+            transfer_encoding = True
+    if not lengths:
+        return None
+    if len(lengths) != 1 or transfer_encoding or not lengths[0].isdigit():
+        raise _InvalidRequestBody
+    significant = lengths[0].lstrip(b"0") or b"0"
+    # Any larger decimal value is already over either application limit.
+    if len(significant) > 20:
+        return _MAX_HTTP_BODY_BYTES + 1
+    return int(significant)
+
+
+class RequestBodyLimitMiddleware:
+    """Bound every HTTP body before any downstream parser or auth-side effect.
+
+    Prebuffering within a fixed cap prevents a chunked request from reaching an
+    MCP handler before overflow is known. SSE responses remain streamed; after
+    the one replayed request frame, receive still observes real disconnects.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        limit = (_MAX_PUBLIC_BODY_BYTES if scope.get("path") == _ADMIN_CONFIRM_PATH
+                 else _MAX_HTTP_BODY_BYTES)
+        try:
+            declared = _validated_body_length(scope.get("headers", []))
+            if declared is not None and declared > limit:
+                await _send_json_error(send, 413, "Request body too large")
+                return
+            body = await _read_body(receive, max_bytes=limit)
+        except _RequestDisconnected:
+            return
+        except _InvalidRequestBody:
+            await _send_json_error(send, 400, "Invalid request body")
+            return
+        if body is None:
+            await _send_json_error(send, 413, "Request body too large")
+            return
+        if declared is not None and declared != len(body):
+            await _send_json_error(send, 400, "Invalid request body")
+            return
+        replayed = False
+
+        async def bounded_receive() -> Any:
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        await self.app(scope, bounded_receive, send)
 
 
 def _access_key_ok(presented: str, allowed: frozenset[str]) -> bool:
-    """Constant-time check of a presented access key against the allowed set."""
-    if not presented:
-        return False
-    # compare_digest against each key; the any() still runs every comparison's
-    # constant-time op, avoiding early-exit timing leaks on the matched key.
-    return any(hmac.compare_digest(presented, key) for key in allowed)
+    """Compare every allowed key without revealing a match by early loop exit."""
+    presented_bytes = presented.encode("utf-8")
+    matched = False
+    for key in allowed:
+        matched |= hmac.compare_digest(presented_bytes, key.encode("utf-8"))
+    return matched and bool(presented)
 
 
 def _client_principal_id(headers: dict[bytes, bytes]) -> str | None:
@@ -356,13 +447,20 @@ class CanvasCredentialMiddleware:
                 if not oid:
                     await _send_json_error(send, 401, "Missing verified Entra identity")
                     return
+                # An empty env allowlist admits every tenant identity ONLY under
+                # the explicit opt-in; otherwise it admits no one by itself, so
+                # with the overlay on it means "overlay grants only".
+                any_identity = (
+                    not config.mcp_entra_allowed_oids
+                    and config.mcp_entra_allow_any_tenant_identity
+                )
                 in_env = oid in config.mcp_entra_allowed_oids
                 in_overlay = False
                 store = None
-                if not in_env and config.access_request_enabled:
+                if not (in_env or any_identity) and config.access_request_enabled:
                     store = _access_store(config)
                     in_overlay = store.is_granted(oid) if store else False
-                if config.mcp_entra_allowed_oids and not (in_env or in_overlay):
+                if not (any_identity or in_env or in_overlay):
                     # Send the deny FIRST, so scheduling the access-request email
                     # can never delay or break the 403 (auth boundary: respond,
                     # then notify). The notify is additionally guarded so a
@@ -398,7 +496,10 @@ class CanvasCredentialMiddleware:
                 # v1 access-key gate (when configured): reject before touching creds.
                 allowed_keys = config.mcp_access_keys
                 if allowed_keys:
-                    presented = headers.get(b"x-mcp-access-key", b"").decode("utf-8", errors="ignore").strip()
+                    try:
+                        presented = headers.get(b"x-mcp-access-key", b"").decode("utf-8").strip()
+                    except UnicodeDecodeError:
+                        presented = ""
                     if not _access_key_ok(presented, allowed_keys):
                         await _send_json_error(send, 401, "Invalid or missing X-MCP-Access-Key")
                         return
@@ -436,7 +537,11 @@ def create_server() -> FastMCP:
     return FastMCP(name=config.mcp_server_name)
 
 
-def register_all_tools(mcp: FastMCP, role: str = "all") -> None:
+def register_all_tools(
+    mcp: FastMCP, role: str = "all", *, draft_modules_only: bool = False,
+    draft_content: PreparedAssignments | None = None,
+    module_authoring: ModuleAuthoring | None = None
+) -> None:
     """Register MCP tools based on the selected role profile.
 
     Args:
@@ -445,6 +550,27 @@ def register_all_tools(mcp: FastMCP, role: str = "all") -> None:
     """
     log_info(f"Registering Canvas MCP tools (role: {role})...")
     install_tool_result_contract(mcp)
+
+    if module_authoring is not None:
+        if draft_content is not None or draft_modules_only or role != "educator":
+            raise RuntimeError("Module authoring requires a separate educator profile")
+        register_module_authoring_tools(mcp, module_authoring)
+        return
+
+    if draft_content is not None:
+        if draft_modules_only:
+            raise RuntimeError("Draft profiles cannot be combined")
+        register_draft_content_tools(mcp, draft_content)
+        return
+
+    if draft_modules_only:
+        # This profile is an independent registry, not an educator allowlist.
+        register_course_tools(mcp)
+        register_shared_content_tools(mcp)
+        register_shared_module_tools(mcp)
+        register_self_identity_tools(mcp)
+        register_draft_module_tools(mcp)
+        return
 
     # Shared tools — always registered for all roles
     register_course_tools(mcp)
@@ -504,6 +630,43 @@ def register_all_tools(mcp: FastMCP, role: str = "all") -> None:
     register_resources_and_prompts(mcp)
 
     log_info("All Canvas MCP tools registered successfully!")
+
+
+def _resolve_content_policy(raw: str | None) -> ToolPolicy:
+    policy = resolve_tool_policy(raw, "stdio")
+    supported = frozenset({"apply_prepared_draft_assignment", "apply_prepared_draft_module_item"})
+    if not policy.enforced or not policy.allowed or not policy.allowed <= supported:
+        return resolve_tool_policy("none", "stdio")
+    return policy
+
+
+def _resolve_module_policy(raw: str | None, *, publication_enabled: bool = False) -> ToolPolicy:
+    """Require explicit narrow operator admission; unset/all never grants writers."""
+    policy = resolve_tool_policy(raw, "stdio")
+    supported = MODULE_WRITERS if publication_enabled else MODULE_WRITERS - {"confirm_module_publication"}
+    if not policy.enforced or not policy.allowed <= supported:
+        return resolve_tool_policy("none", "stdio")
+    return policy
+
+
+def _resolve_draft_policy(raw: str | None, transport: Transport) -> ToolPolicy:
+    """Admit draft writers only for an explicit exact two-tool policy."""
+    policy = resolve_tool_policy(raw, transport)
+    expected = frozenset({"create_module", "add_module_item"})
+    if not policy.enforced or policy.allowed != expected:
+        return resolve_tool_policy("none", transport)
+    return policy
+
+
+async def _assert_draft_registry(mcp: FastMCP) -> None:
+    """Refuse startup for unclassified or non-draft side-effect tools."""
+    permitted = {"create_module", "add_module_item"}
+    names = {tool.name for tool in await mcp.list_tools(run_middleware=False)}
+    forbidden = {name for name in names if name not in TOOL_EFFECTS or (
+        TOOL_EFFECTS[name] != Effect.READ and name not in permitted
+    )}
+    if forbidden:
+        raise RuntimeError("Unsafe draft module registry: " + ", ".join(sorted(forbidden)))
 
 
 async def _validate_token() -> tuple[bool, str]:
@@ -613,6 +776,19 @@ def main() -> None:
         help="Tool profile: student (~52 tools), educator (~97 tools), all (default: all)"
     )
     parser.add_argument(
+        "--draft-modules-only",
+        action="store_true",
+        help="Serve the guarded draft module profile (operator write policy still applies)",
+    )
+    parser.add_argument("--module-authoring-only", action="store_true")
+    parser.add_argument("--module-authoring-courses")
+    parser.add_argument("--module-authoring-journal")
+    parser.add_argument("--enable-module-publication", action="store_true")
+    parser.add_argument("--draft-content-only", action="store_true")
+    parser.add_argument("--draft-content-manifest")
+    parser.add_argument("--draft-content-sha256")
+    parser.add_argument("--draft-content-journal")
+    parser.add_argument(
         "--list-grants",
         action="store_true",
         help="List self-service access grants (hosted; needs az login) and exit"
@@ -627,6 +803,45 @@ def main() -> None:
     is_http = args.transport == "streamable-http"
 
     config = get_config()
+    draft_content = None
+    module_authoring = None
+    if args.module_authoring_only:
+        if (args.draft_content_only or args.draft_modules_only or is_http
+                or (args.role or config.canvas_role) != "educator"
+                or not args.module_authoring_courses or not args.module_authoring_journal):
+            raise RuntimeError("Module authoring requires separate educator stdio, course scope and journal")
+        from pathlib import Path
+        courses = args.module_authoring_courses.split(",")
+        if len(courses) != len(set(courses)):
+            raise RuntimeError("Repeated module authoring course")
+        module_authoring = ModuleAuthoring(courses=frozenset(courses),
+            journal=Path(args.module_authoring_journal), publication_enabled=args.enable_module_publication)
+    elif args.module_authoring_courses or args.module_authoring_journal or args.enable_module_publication:
+        raise RuntimeError("Module authoring arguments require its dedicated profile")
+    if args.draft_content_only:
+        if (args.draft_modules_only or is_http or (args.role or config.canvas_role) != "educator"
+                or not all((args.draft_content_manifest, args.draft_content_sha256, args.draft_content_journal))):
+            raise RuntimeError("Draft content requires separate educator stdio profile and pinned manifest/journal")
+        from pathlib import Path
+        draft_content = PreparedAssignments(Path(args.draft_content_manifest), args.draft_content_sha256,
+                                           Path(args.draft_content_journal))
+    elif any((args.draft_content_manifest, args.draft_content_sha256, args.draft_content_journal)):
+        raise RuntimeError("Draft content arguments require the draft-content-only profile")
+    if args.draft_modules_only and (args.role or config.canvas_role) != "educator":
+        raise RuntimeError("Draft module profile requires educator role")
+    draft_policy = None
+    if args.draft_modules_only:
+        try:
+            draft_policy = _resolve_draft_policy(config.allowed_write_tools, "http" if is_http else "stdio")
+        except ToolPolicyError as exc:
+            log_error(str(exc))
+            sys.exit(1)
+
+    if args.draft_content_only:
+        draft_policy = _resolve_content_policy(config.allowed_write_tools)
+    if module_authoring is not None:
+        draft_policy = _resolve_module_policy(config.allowed_write_tools,
+            publication_enabled=module_authoring.publication_enabled)
 
     # Admin access-approval commands talk only to the overlay store (Azure, via
     # az login) — not Canvas — so dispatch them before the Canvas-credential /
@@ -670,6 +885,31 @@ def main() -> None:
                 "platform, the identity header is client-spoofable."
             )
             sys.exit(1)
+        if config.entra_auth_enabled and not config.mcp_entra_allowed_oids:
+            # An empty OID allowlist must never mean "every tenant identity" by
+            # omission (FERPA data): require a declaration, as above.
+            if config.mcp_entra_allow_any_tenant_identity:
+                log_warning(
+                    "MCP_ENTRA_ALLOWED_OIDS is empty and "
+                    "MCP_ENTRA_ALLOW_ANY_TENANT_IDENTITY=true: every "
+                    "platform-authenticated tenant identity may use this server."
+                    + (" ACCESS_REQUEST_ENABLED has no effect in this mode."
+                       if config.access_request_enabled else "")
+                )
+            elif config.access_request_enabled:
+                log_warning(
+                    "MCP_ENTRA_ALLOWED_OIDS is empty: only identities granted "
+                    "through the access-request overlay may use this server."
+                )
+            else:
+                log_error(
+                    "ENTRA_AUTH_ENABLED=true with an empty MCP_ENTRA_ALLOWED_OIDS. "
+                    "Refusing to start. Set MCP_ENTRA_ALLOWED_OIDS, enable "
+                    "ACCESS_REQUEST_ENABLED for overlay-only access, or set "
+                    "MCP_ENTRA_ALLOW_ANY_TENANT_IDENTITY=true to admit every "
+                    "tenant identity deliberately."
+                )
+                sys.exit(1)
         if not config.entra_auth_enabled and not config.mcp_access_keys:
             # Secure-by-default: refuse to start an ungated endpoint unless the
             # operator has explicitly accepted that external auth fronts it.
@@ -802,8 +1042,12 @@ def main() -> None:
     # Resolve role: CLI flag > env var > default
     role = args.role or config.canvas_role
     if role not in ("student", "educator", "all"):
+        if args.draft_modules_only:
+            raise RuntimeError("Invalid role for draft module profile")
         log_warning(f"Unknown role '{role}', defaulting to 'all'")
         role = "all"
+    if args.draft_modules_only and role != "educator":
+        raise RuntimeError("Draft module profile requires educator role")
     # Make the resolved role authoritative so runtime tool behavior (e.g.
     # list_courses reading get_config().canvas_role) matches the registered
     # profile even when the CLI --role flag overrides the CANVAS_ROLE env var.
@@ -813,14 +1057,28 @@ def main() -> None:
     # Which side-effect tools may exist at all (GHSA-hmr8). Resolved before
     # registering so a bad value stops startup instead of serving a guess.
     try:
-        tool_policy = resolve_tool_policy(
+        tool_policy = draft_policy if (args.draft_modules_only or args.draft_content_only or args.module_authoring_only) else resolve_tool_policy(
             config.allowed_write_tools, "http" if is_http else "stdio"
         )
+        assert tool_policy is not None
     except ToolPolicyError as exc:
         log_error(str(exc))
         sys.exit(1)
 
-    register_all_tools(mcp, role=role)
+    register_all_tools(mcp, role=role, draft_modules_only=args.draft_modules_only,
+                       draft_content=draft_content, module_authoring=module_authoring)
+    if module_authoring is not None:
+        names = {tool.name for tool in asyncio.run(mcp.list_tools(run_middleware=False))}
+        expected = (MODULE_READERS | MODULE_WRITERS) if module_authoring.publication_enabled else (
+            MODULE_READERS | MODULE_WRITERS) - {"prepare_module_publication", "confirm_module_publication"}
+        if names != expected:
+            raise RuntimeError("Unexpected module authoring registry")
+    if draft_content is not None:
+        names = {tool.name for tool in asyncio.run(mcp.list_tools(run_middleware=False))}
+        if names != {"inspect_prepared_draft_assignment", "apply_prepared_draft_assignment", "apply_prepared_draft_module_item"}:
+            raise RuntimeError("Unexpected draft content registry")
+    if args.draft_modules_only:
+        asyncio.run(_assert_draft_registry(mcp))
 
     removed_tools = asyncio.run(apply_tool_policy(mcp, tool_policy))
     served = [tool.name for tool in asyncio.run(mcp.list_tools(run_middleware=False))]
@@ -876,7 +1134,7 @@ def _run_http_server(mcp: FastMCP, host: str, port: int) -> None:
     # mode — an App Service recycle drops it, and mcp-remote hangs forever on
     # the resulting stale-session 404 instead of re-initializing (issue #159).
     starlette_app = mcp.http_app(stateless_http=True)
-    app = CanvasCredentialMiddleware(starlette_app)
+    app = RequestBodyLimitMiddleware(CanvasCredentialMiddleware(starlette_app))
 
     config = uvicorn.Config(
         app,

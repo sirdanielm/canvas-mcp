@@ -114,6 +114,10 @@ The second form also returns a capture receipt. Results identify private artifac
 
 `scripts/install_gradebook_connection.py --upgrade` updates recognized Codex configuration and makes a private backup. It requires an existing supported configuration and refuses unknown customizations. It is unnecessary for direct `--call` use. Its separate `--add-get-controls` and `--add-batch-controls` options install corresponding client entries; they do not activate a writer. [Gradebook launcher](https://github.com/sirdanielm/canvas-mcp/blob/2e9370466f687868b983c6d6035643edf860dff5/scripts/sdm_gradebook_launcher.py).
 
+Local tool discovery, handshake and mock checks establish the installed interface, not current remote Canvas health.
+A profile request that fails DNS is connectivity evidence, not a conclusion about credentials.
+A verified uploaded-attempt comment does not by itself test or qualify the paper NULL-attempt path.
+
 ## 4. Identify courses, assignments and students correctly
 
 Course titles and assignment names are useful labels, but exact IDs establish the destination. General course readers help inspect accessible courses; confirm the intended institution, course code and exact course before editing. The SDM CLI accepts `core` or `advanced` aliases that resolve to fixed source bindings. Workbook, sheet and protection IDs come from `config/sdm-gradebook-workbooks.json`; a tab with the right name alone is insufficient.
@@ -143,6 +147,13 @@ Default private configuration is `~/.config/canvas-authoring/gradebook-worker.js
 
 Keep `--get-only` before the subcommand. Omitting it selects the older full-sync mode, which has different preservation assumptions. Do not launch another worker alongside the installed one.
 
+From chat on the configured Mac, call `request_gradebook_get_refresh` once
+on `canvas-gradebook-get`. Keep the returned request ID and poll
+`get_gradebook_get_refresh_status` for that ID. Completion requires a
+finalized `VERIFIED` receipt for both Core GET and Adv GET with EDIT
+preservation. If a request is already running or its result is uncertain,
+inspect that request before starting another.
+
 For daily operation, save and pause worksheet edits. Require mode-correct READY no more than 90 seconds old and a clear queue. Use the installed **Canvas Gradebook → Refresh both courses (Canvas GET only)** menu once, the installed **Canvas - Fresh GET** shortcut, or:
 
 ```sh
@@ -151,9 +162,9 @@ For daily operation, save and pause worksheet edits. Require mode-correct READY 
   --request-id REQUEST_UUID
 ```
 
-Record the request UUID. Resume editing only when that exact operation is VERIFIED, its preservation receipt is complete, `finalized: true`, and queue cleanup is confirmed. A request acknowledgment, populated tab or READY heartbeat is insufficient. The standalone Desktop script also supports `fresh-get` and `review`; these are refresh/review actions, never Canvas publishers.
+Use the [worker receipt watcher](docs/sdm-gradebook-worker.md#everyday-use-and-local-operation) to verify the returned UUID. Resume editing only when that exact operation is VERIFIED, its preservation receipt is complete, `finalized: true`, and queue cleanup is confirmed. A request acknowledgment, populated tab or READY heartbeat is insufficient. The standalone Desktop script also supports `fresh-get` and `review`; these are refresh/review actions, never Canvas publishers.
 
-Review EDIT through the installed shortcut or `review_gradebook_edits`. Its coverage summary can expose new GET identities missing from EDIT. Append-only and sparse coverage planners exist, but there is no registered self-service MCP/Desktop append action. They require an exact reviewed engineering operation with native preflight and complete readback. Do not use full sync to work around a helper formula or incompatible axes. [Worker runbook](https://github.com/sirdanielm/canvas-mcp/blob/2e9370466f687868b983c6d6035643edf860dff5/docs/sdm-gradebook-worker.md), [coverage reconciliation](https://github.com/sirdanielm/canvas-mcp/blob/2e9370466f687868b983c6d6035643edf860dff5/docs/gradebook-edit-axis-reconciliation.md).
+Review EDIT through the installed shortcut or `review_gradebook_edits`. Its coverage summary can expose new GET identities missing from EDIT. Append-only and sparse coverage planners exist, but there is no registered self-service MCP/Desktop append action. They require an exact reviewed engineering operation with native preflight and complete readback. Do not use full sync to work around a helper formula or incompatible axes. [Worker runbook](docs/sdm-gradebook-worker.md#everyday-use-and-local-operation), [coverage reconciliation](docs/gradebook-edit-axis-reconciliation.md).
 
 ## 6. QC, academic results and local EDIT staging
 
@@ -188,6 +199,124 @@ Typed Unit 1 mapping supports its admitted policy and explicit scale, including 
 ## 7. Review and deliver scores and full feedback
 
 Teacher acceptance, local staging and Canvas delivery are separate outcomes. For a summative pair retain one reviewed result's score and full feedback together, then verify the two outbound channels independently. Participation publication remains score-only, with analysis/provenance private.
+
+### Verify a full-credit formative score after import
+
+This is a readback command, not the [formative review intake](docs/grass-workflow-integration.md#formative-review-evidence).
+A private handwriting recommendation, a held worklist member or a connected
+assignment lookup cannot substitute for a verified stage. Keep the score and
+comment permission paths separate; this command sends neither.
+
+Run the command from a checkout with the Canvas MCP Python environment. Supply
+the trusted Canvas origin and course bindings from the installation. Repeat
+`--course` for each course. This example uses a fictional origin and course.
+
+```sh
+.venv/bin/python -m canvas_mcp.gradebook.formative_posting \
+  --origin https://classroom.example.invalid --course lab=730001 \
+  --stage "$VERIFIED_STAGE" --snapshot "$COMPLETED_CAPTURE"
+```
+
+**Local inputs.** Select the completed, unmodified directories from the staging
+and capture workflows. The stage must contain `plan.private.json`,
+`staged-targets.private.json` and `verified.safe.json`. The command checks the
+target list against the plan, the staged and held counts, and both workbook
+preservation flags. Only staged targets enter the result.
+
+| Saved observation | Evidence the command reads |
+| --- | --- |
+| Accepted archive | `ARCHIVE-READBACK.safe.json` and `manifest.safe.json` must bind the capture directory name and establish complete assignment coverage and the GET interval. Under each course label it reads `gradebook-verified.private.json`, `assignments.json`, `active-enrollments-verified.private.json` and `submissions/<assignment-id>.private.json`. |
+| Targeted GET | `get-receipt.safe.json` supplies completion time `at` and, when available, `started_at`. Course files are `<label>-assignments.private.json`, `<label>-roster.private.json` and `<label>-<assignment-id>.private.json`. Explicit `scope_courses` must match the staged courses exactly. For an older count-only scope, supply the complete trusted course map used by the capture. |
+
+A capture starting before staging is stale. When a legacy targeted GET records
+only its completion time, a qualifying row needs a `graded_at` or `posted_at`
+between stage verification and GET completion. A later completion timestamp
+alone leaves that row's timing unproven.
+
+**Reading the result.** Standard output is one JSON object with aggregate counts
+and reasons. A verified posting means the saved observation showed a unique
+active enrollment and the intended submission, attempt and submission time.
+The assignment URL, course and maximum matched. Canvas reported the full
+staged value in both `score` and `entered_score`, marked the current attempt
+graded, and supplied a valid `posted_at` by capture completion. Null and false
+`excused` both mean unexcused. Verification describes the state Canvas showed.
+Attributing a change to a particular import requires separate evidence.
+
+| Exit | Status | Interpretation |
+| --- | --- | --- |
+| 0 | `VERIFIED_POSTED` | Every staged target was observed posted. This also applies when a score already equaled full credit at baseline and the capture verifies posting. |
+| 0 | `NO_TARGETS` | The verified stage contained zero targets and zero postings were verified. |
+| 1 | `RECONCILE` | Read `state_counts`. `GRADED_UNPOSTED` means both scores match on the graded current attempt with a null posting time. `PENDING_ORIGINAL_GRADE` means the original blank or lower score persists. Other reasons distinguish higher scores, conflicting grades, protected status, changed attempts, ambiguous or missing evidence, and timing holds. Verified rows still count in a mixed batch. |
+| 2 | `INVALID_INPUT` | Check the operator arguments, stage, snapshot receipt or optional receipt destination. The output includes a privacy-safe reason. |
+
+By default the command only reads local files. On POSIX, add
+`--out "$PRIVATE_RECEIPTS"` to save an immutable gradebook receipt in an existing
+mode-0700 directory. The receipt contains input hashes, the operator bindings
+and per-target evidence references and outcomes. Repeating the same inputs
+reuses the same `receipt-<digest>.json` artifact. Keep the receipt private.
+
+#### Reproduce a saved posting receipt
+
+Use the same stage, snapshot, trusted origin and course arguments as the
+verification command above. Add `--audit-receipt "$SAVED_RECEIPT"`, pointing
+to the selected `receipt-<digest>.json` in its private directory. Audit requires POSIX
+file handling and accepts a read-only receipt directory. Choose one receipt option per run.
+
+The audit checks the receipt's canonical content digest against its filename,
+then compares it with a receipt regenerated from the supplied bindings and
+saved packets. The comparison covers the bytes of each consumed evidence file.
+Even a whitespace change in an input produces a different receipt.
+
+| Audit exit | Result |
+| --- | --- |
+| 0 | `RECEIPT_MATCH`. The named receipt reproduced. The separate `posting` object holds the fresh aggregate result, which can include pending or held targets or an empty stage. |
+| 1 | `RECEIPT_MISMATCH`. The receipt's content digest matched its filename, but replay produced a different receipt. `posting` describes the supplied packets. |
+| 2 | `INVALID_INPUT`. Check the arguments, required evidence and receipt format, filename and readability. The receipt and its immediate directory must be real filesystem entries. |
+
+A required evidence file may already have been unavailable when a held result
+was saved. Auditing that receipt while the file is still unavailable exits 2.
+
+A match establishes reproducibility of the saved observation. Its provenance
+depends on the operator's trusted copy. Current Canvas state requires a later
+observation.
+
+### Individual Canvas scores and feedback
+
+For Google Assignments LTI, verify the **saved grading owner** of the exact
+placement first. Canvas SpeedGrader uses the ordinary route below. A
+Google-owned placement uses the [score-only Google Return workflow](docs/google-assignments-return.md)
+with separate provider acknowledgement and Canvas readback, not a Canvas
+writer or CSV fallback.
+
+Use the configured `canvas-writer` connection. Resolve the course, assignment,
+recipient and actual attempt privately. Check previous receipts and the current
+submission. For a score, call `preview_canvas_score` with the exact value.
+For feedback, call `preview_canvas_comment` with the complete text. Use the
+teacher's approval for that exact target and payload, then call
+`send_canvas_preview` once in the same connection. Read `get_canvas_send_status`
+and `recheck_canvas_send`. Independently read the submission again. For scores,
+check the exact value, attempt and prior comments. For comments, verify the
+response-linked ID, teacher author, text, attempt and preserved grade.
+Compare protected posting and visibility fields with the private preimage.
+For a repeat request, inspect the original receipt first. The ordinary
+writer's historical recheck can match the same text on a different comment.
+Use the saved exact ID and teacher author for independent readback. An
+uncertain send stays held even if matching text is visible.
+
+Previously graded and posted paper work with a null attempt uses the
+operator's separately scoped posted-paper comment profile. Preserve the null
+attempt and verify the existing posted grade, scope and feedback before
+preview. Use the paper profile's own send, receipt and readback under the same
+exact teacher approval. The private operator runbook and installed
+`canvas-grade-feedback` skill identify the available profiles on SDM's Mac.
+
+### Gradebook review and delivery
+
+For a teacher-approved full-credit correction to a posted zero with a null
+Canvas attempt, use the separately scoped checklist score profile. Review the
+exact paper evidence and approved points, then use the profile's own
+confirmation and independent readback. Retrieve the private closure record
+when verifying a completed release. [Checklist procedure](docs/sdm-gradebook-workflow.md#manual-paper-credit-reconciliation).
 
 `preview_gradebook_changes(course, snapshot_id, edits_filename)` compares a private inbox JSON/XLSX edit file with its immutable baseline and fresh Canvas. Native EDIT review provides a separate workbook-backed route. Reviews save private HTML and structured artifacts. Blank, decreased, stale, excused, unsupported or over-maximum changes hold; formulas and duplicate identities are not proposals. Review exact rows and reasons privately, not just a count.
 
@@ -229,6 +358,32 @@ Back up private configuration, immutable snapshots/plans/receipts, original expo
 
 ## 9. Downloads, local archives and reconciliation
 
+### Download submission files
+
+On the configured Mac, use the installed private library for Chemistry
+submission attachments. For an existing download, resolve the exact course,
+assignment and attempt in the accepted capture and verify the saved bytes.
+For a fresh capture of the two registered courses, use the archive owner's
+`local_gradebooks/canvas_archive/tools/refresh-and-index.command`. Supply
+`--expected-baseline CAPTURE_ID:SHA256` using the directory name in
+`LATEST.txt` and the SHA-256 of the **pointer file's exact bytes**. The
+owner checks both under its lock, downloads changed versions, reuses matching
+originals, and verifies the capture before advancing the pointer. Record the
+request and baseline privately before starting. Exit 75 means another archive
+owner holds the lock. Inspect the active run or a newly accepted capture
+before retrying. After completion, read back the accepted pointer and run
+`--verify-existing ABSOLUTE_CAPTURE_PATH` through the same command. It hashes
+individual files and checks archived ZIP member identity and size. Keep
+downloaded work and private paths local.
+
+The MCP tool `get_private_submission_archive_status` reads the accepted
+receipt. A receipt alone cannot establish today's freshness or current file
+integrity. The operator's private registration identifies the installed
+checkout. The [submission library guide](docs/grass-workflow-integration.md#retained-canvas-submission-library)
+covers retained-file lookup and provider-only gaps.
+
+### Download course materials
+
 The content mirror works without a conversational client:
 
 ```sh
@@ -256,7 +411,7 @@ Description-only changes should update only the description, using a fresh sourc
 
 `course_mirror.py stage-description` and `repo-create`/`repo-diff` produce offline drafts marked `DRAFT_NOT_AUTHORIZED`. There is no mirror apply command. Apply an approved exact change through a separate supported authoring tool or Canvas UI, then read it back. Existing authorization for unchanged scope need not be repeatedly renewed, but draft creation does not authorize publication.
 
-The maintained tool inventory contains no general calendar-event CRUD workflow. Assignment dates, section overrides and scheduled discussion posting are different from calendar event management. A/B-day overrides are normal, not errors to erase. The mirror does not capture complete exact override endpoint records; read them through an appropriate authorized route before scheduling changes. Use the institution's actual calendar and explicit teacher decisions as scheduling authority. An old course snapshot or a Google Calendar observation does not itself authorize Canvas date changes. [Authoring procedure](https://github.com/sirdanielm/canvas-mcp/blob/2e9370466f687868b983c6d6035643edf860dff5/docs/sdm-canvas-authoring-workflow.md).
+The maintained tool inventory contains no general calendar-event CRUD workflow. Assignment dates, section overrides and scheduled discussion posting are different from calendar event management. A/B-day overrides are normal, not errors to erase. The mirror does not capture complete exact override endpoint records; read them through an appropriate authorized route before scheduling changes. Use the institution's actual calendar and explicit teacher decisions as scheduling authority. An old course snapshot or a Google Calendar observation does not itself authorize Canvas date changes. [Authoring procedure](docs/sdm-canvas-authoring-workflow.md#choose-the-authoring-profile).
 
 ## 11. Synthetic worked examples
 

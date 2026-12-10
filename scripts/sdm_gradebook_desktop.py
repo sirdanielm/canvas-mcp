@@ -165,12 +165,12 @@ def poll_refresh(state_dir: Path, bindings: dict[str, Any], request_id: str, *,
     while time.monotonic() < deadline:
         operation = read_operation(state_dir, workbook_id, request_id)
         state = operation.get("status") if operation else "QUEUED"
-        if state not in {"QUEUED", "CLAIMING", "CLAIMED", "PREPARED", "SENDING", "VERIFYING", "VERIFIED", "HELD", "UNCERTAIN", "RELEASED"}:
+        if state not in {"QUEUED", "CLAIMING", "CLAIMED", "PREPARED", "SENDING", "VERIFYING", "VERIFIED", "HELD", "UNCERTAIN", "RELEASED", "RECONCILED_APPLIED"}:
             raise DesktopHold("Refresh journal state is unavailable; ask Codex to inspect the saved request.")
         if state != last:
             emit(f"Refresh progress: {state}")
             last = state
-        if state in {"HELD", "UNCERTAIN", "RELEASED"}:
+        if state in {"HELD", "UNCERTAIN", "RELEASED", "RECONCILED_APPLIED"}:
             raise DesktopHold(f"Refresh is {state}. Ask Codex to inspect this existing request; never retry it.")
         if state == "VERIFIED" and operation["payload"].get("finalized") is True:
             return verified_summary(state_dir, bindings, request_id, operation)

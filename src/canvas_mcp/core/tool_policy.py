@@ -13,8 +13,7 @@ Every registered tool is classified here by what it can change. Read tools are
 always available. Tools with side effects are available only when the operator
 allows them through ``ALLOWED_WRITE_TOOLS``:
 
-- unset: on the HTTP transport, none (the hosted default is read-only); on
-  stdio, everything, which is the behaviour before this policy existed
+- unset: no side-effect tools on either HTTP or stdio (read-only by default)
 - set but empty (blank, spaces or only commas): the same as ``none``
 - ``none``: no side-effect tools on either transport
 - ``all``: every Canvas-write and local-write tool, but NOT code execution
@@ -176,6 +175,15 @@ TOOL_EFFECTS: dict[str, Effect] = {
     "send_peer_review_inbox_messages": Effect.CANVAS_WRITE,
     "submit_assignment": Effect.CANVAS_WRITE,
     "update_assignment": Effect.CANVAS_WRITE,
+    "apply_prepared_draft_assignment": Effect.CANVAS_WRITE,
+    "apply_prepared_draft_module_item": Effect.CANVAS_WRITE,
+    "inspect_prepared_draft_assignment": Effect.READ,
+    "module_authoring_status": Effect.READ,
+    "inspect_module_authoring": Effect.READ,
+    "prepare_module_publication": Effect.READ,
+    "add_draft_module_item": Effect.CANVAS_WRITE,
+    "edit_draft_module_item": Effect.CANVAS_WRITE,
+    "confirm_module_publication": Effect.CANVAS_WRITE,
     "update_discussion_topic": Effect.CANVAS_WRITE,
     "update_module": Effect.CANVAS_WRITE,
     "update_module_item": Effect.CANVAS_WRITE,
@@ -211,7 +219,8 @@ class ToolPolicyError(ValueError):
 class ToolPolicy:
     """The resolved policy for this process.
 
-    ``enforced`` False means no side-effect tool is removed (the stdio default).
+    ``enforced`` False leaves the registered tool set unchanged. Resolved
+    operator settings, including either transport's default, are enforced.
     """
 
     enforced: bool
@@ -227,9 +236,7 @@ def resolve_tool_policy(raw: str | None, transport: Transport) -> ToolPolicy:
             allowing, or ``none`` combined with anything else.
     """
     if raw is None:
-        if transport == "http":
-            return ToolPolicy(True, frozenset(), "default for the HTTP transport (read-only)")
-        return ToolPolicy(False, SIDE_EFFECT_TOOLS, "default for the stdio transport")
+        return ToolPolicy(True, frozenset(), f"default for the {transport} transport (read-only)")
 
     names = {part.strip() for part in raw.replace(",", " ").split() if part.strip()}
     if not names:
@@ -305,7 +312,7 @@ def policy_notice(
     if transport == "http":
         text += (
             " To make changes through an assistant, the user can run Canvas MCP "
-            "locally with their own Canvas token."
+            "locally with their own Canvas token and an explicit ALLOWED_WRITE_TOOLS allowlist."
         )
     return text
 

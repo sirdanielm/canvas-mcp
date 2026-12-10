@@ -13,6 +13,10 @@ READY before requesting work.
 
 ## Architecture and authority
 
+The Chemistry Sheet is the teacher's working gradebook. The separate private
+archive keeps the locally verified Canvas downloads and submission evidence.
+Its scheduled download and the Sheet refresh have separate completion receipts.
+
 An explicit request fixes both courses, workbook and operation identity. Complete
 Canvas capture and fresh native preflight precede one atomic Sheets grade-data
 batch. Complete readback and durable coordination cleanup establish completion.
@@ -43,41 +47,72 @@ source. Preserve the existing approved credentials unless setup is authorized.
 
 For the reviewed GET-only installation, keep the Mac awake, online and able
 to use Keychain.
-Reload the workbook to load the repaired FDHS menu. Save and pause all worksheet
-editing, request **Refresh both courses (Canvas GET only)** once, and use
-**Show refresh progress**. New requests use `REFRESH_GET_BOTH`. Before admission,
+After separately verified menu deployment, reload the workbook to load it.
+Save and pause all worksheet editing, request
+**Refresh both courses (Canvas GET only)** once, and use
+**Show refresh progress** (dialog: **Canvas gradebook refresh progress**) to
+inspect the queued request, receipt and worker heartbeat.
+New requests use `REFRESH_GET_BOTH`. Before admission,
 require READY no more than 90 seconds old in GET_ONLY mode and a clear queue;
 a legacy or full-sync heartbeat cannot admit them. Before resuming edits, require
 the exact request VERIFIED,
 its complete preservation receipt finalized, and queue cleanup confirmed.
+Refresh can take several minutes. The progress dialog is a snapshot; reopen it
+to check again. When no request is queued, a displayed result belongs to the
+most recent recorded request and its timestamp, not a new refresh.
+
+**Show stored refresh status** (dialog: **Stored mirror refresh status**) is
+separate: it reads saved GET snapshot timestamps and course metadata. Use the
+progress command for request completion and READY checks. These are maintained
+source labels; an older installed menu requires its own adoption check.
 
 **Canvas - Fresh GET** uses the same queue; **Canvas - Review EDIT** only opens
 private comparisons. Neither publishes or runs imports/QC. A UUID, updated tab
 or READY alone is insufficient. A timed-out watcher may leave work active;
 inspect that request instead of queueing another.
 
-The login launch agent polls metadata and reads Canvas only for explicit
-requests. Closing a terminal does not stop it. From the stable checkout:
+The login launch agent polls metadata and reads Canvas for explicit requests.
+On the installed Mac, find its working directory and confirm the loaded command
+uses `--get-only` before running the CLI from that directory:
 
 ```sh
-.venv/bin/python scripts/sdm_gradebook_worker.py --get-only status
-.venv/bin/python scripts/sdm_gradebook_worker.py --get-only status --request-id REQUEST_UUID
 launchctl print "gui/$(id -u)/org.sdm.canvas-gradebook-refresh"
 ```
 
-Queue one request, then inspect that same operation:
+Submit one request. Use the UUID returned in either `QUEUED` or
+`ALREADY_QUEUED` for each progress check:
 
 ```sh
 .venv/bin/python scripts/sdm_gradebook_worker.py --get-only request
-.venv/bin/python scripts/sdm_gradebook_worker.py --get-only status
+.venv/bin/python scripts/sdm_gradebook_worker.py --get-only status --request-id REQUEST_UUID
 ```
 
-A request acknowledgement is not completion. The configured gradebook MCP
-also exposes `request_gradebook_get_refresh` and
-`get_gradebook_get_refresh_status` when its local controller is available.
-Require the exact request's complete native VERIFIED receipt with
-`finalized: true`. Local journal status does not establish current worker
-liveness, and an unknown response never permits a blind repeat.
+CLI status reports the local journal state. To verify an existing request's
+receipt from the same directory, replace `REQUEST_UUID` below with its UUID.
+The Desktop watcher reads the local journal and validates the finalized
+receipt, both courses' EDIT preservation and zero Canvas writes.
+
+```sh
+.venv/bin/python -B - REQUEST_UUID <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "scripts")
+from sdm_gradebook_desktop import load_json, poll_refresh
+
+config = load_json(Path.home() / ".config/canvas-authoring/gradebook-worker.json")
+bindings = load_json(Path("config/sdm-gradebook-workbooks.json"))
+result = poll_refresh(Path(config["state_dir"]), bindings, sys.argv[1])
+print(json.dumps(result))
+PYTHON
+```
+
+A controller-enabled gradebook server can request and follow that same operation
+with `request_gradebook_get_refresh` and `get_gradebook_get_refresh_status`.
+The fixed [three-tool read-only profile](gradebook-read-only-profile.md) omits
+those tools. Its operators can use the installed worker or qualified Sheet menu.
+If the watcher times out, retain the UUID and resume checking that operation.
 
 ### Local diagnostics without network or state changes
 
@@ -187,6 +222,38 @@ Retain `--get-only` for a GET-only operation; use the original full-sync mode
 only for an operation recorded in that mode. Recovery validates the persisted
 mode, rather than treating absent legacy fields as a GET-only receipt. Require
 verified receipt plus finalized cleanup; never change modes to force recovery.
+
+For `readback_differs`, retain the original UUID, batch, applied marker and
+workbook preimage. Inspect the request with read-only diagnostics and compare a
+fresh read of the bound workbook with the saved plan. Once the comparison is
+qualified on the installed revision, reconcile the original request. Its
+Canvas fetch timestamp remains the timestamp of the original GET.
+
+When Sheets adds GET columns, it can copy formatting into blank cells below
+the managed grade rows. For a band longer than two rows, readback checks every
+new column against the saved right edge, row by row. This includes growth by
+exactly two columns. Short formatting tails keep their existing checks.
+Unexpected cells and changes to grades, teacher fields or protections still
+hold the request.
+
+If an applied GET still matches both Canvas snapshots and the original EDIT
+and sync fields, the worker can inspect drift confined to `Grader Proposals`.
+It compares the workbook with the saved plan. Merged ranges on every sheet and
+workbook named ranges must match the preimage. Review the reported proposal-tab
+changes, including the changed cell count and affected fields, before using the
+digest to authorize cleanup.
+
+```sh
+.venv/bin/python scripts/sdm_gradebook_worker.py --get-only reconcile-proposal-drift REQUEST_UUID
+.venv/bin/python scripts/sdm_gradebook_worker.py --get-only reconcile-proposal-drift REQUEST_UUID --confirm-digest REVIEW_DIGEST
+```
+
+The confirmation rechecks the saved batch, applied marker and exact workbook
+digest. Cleanup writes only queue metadata and leaves the proposal edits in
+place. The journal records `RECONCILED_APPLIED` after metadata readback. The
+Sheet menu shows `HELD` for that old request until the next refresh. The
+procedure preserves the original Canvas fetch time. Wait for READY, then
+request one fresh GET and require a finalized `VERIFIED` receipt.
 
 Only after inspecting and repairing an explicitly **pre-SENDING** hold may an
 authorized operator retire its exact queue records:

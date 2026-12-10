@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import math
 import re
+from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
@@ -364,12 +365,10 @@ def _new_column_blank_tail_styles(
     actual: dict[str, Any],
     bindings: dict[str, Any],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Narrow reviewed postcondition, NOT a universal Sheets inheritance rule.
+    """Check native blank-tail formatting against the preserved right edge.
 
-    One genuinely new column, or exactly two with all four tail observations,
-    first two rows beyond both old/new bodies, blank expected cells, and exact
-    preserved adjacent blank style are the only basis.
-    Never mutate original before/expected/actual or ignore unrelated formatting.
+    Preserve the historical short-tail shapes. Other accepted formatting
+    must match the entire contiguous band in the saved preimage.
     """
     compared = copy.deepcopy(actual)
     admitted: list[dict[str, Any]] = []
@@ -379,17 +378,28 @@ def _new_column_blank_tail_styles(
         old_cols = prior["properties"]["gridProperties"]["columnCount"]
         new_cols = want["properties"]["gridProperties"]["columnCount"]
         growth = new_cols - old_cols
-        if growth not in (1, 2) or got["properties"] != want["properties"]:
+        if growth <= 0 or got["properties"] != want["properties"]:
             continue
         body_end = max(
             native._shape(native._literal_cells(prior))[0],
             native._shape(native._literal_cells(want))[0],
         )
-        pending: list[tuple[str, dict[str, Any]]] = []
-        for row in range(
-            body_end,
-            min(body_end + 2, want["properties"]["gridProperties"]["rowCount"]),
-        ):
+        grid_rows = want["properties"]["gridProperties"]["rowCount"]
+        short_end = min(body_end + 2, grid_rows)
+        band_end = body_end
+        # Bound the candidate by the old right edge; observed formatting
+        # must never determine which cells can be admitted.
+        while band_end < grid_rows and prior["cells"].get(
+            f"{band_end}:{old_cols - 1}", {}
+        ).get("userEnteredFormat", {}).get("textFormat"):
+            band_end += 1
+        band_count = growth * (band_end - body_end)
+        if growth > 2 and band_count > len(got["cells"]):
+            continue
+        comparison_end = max(short_end, band_end) if growth <= 2 else band_end
+
+        pending: list[tuple[int, str, dict[str, Any]]] = []
+        for row in range(body_end, comparison_end):
             for column in range(old_cols, new_cols):
                 address, anchor = f"{row}:{column}", f"{row}:{old_cols - 1}"
                 original = copy.deepcopy(prior["cells"].get(anchor, {}))
@@ -416,6 +426,7 @@ def _new_column_blank_tail_styles(
                     continue
                 pending.append(
                     (
+                        row,
                         address,
                         {
                             "sheet_id": sid,
@@ -424,22 +435,107 @@ def _new_column_blank_tail_styles(
                             "expected": copy.deepcopy(want["cells"].get(address, {})),
                             "actual": copy.deepcopy(got["cells"][address]),
                             "anchor_before": copy.deepcopy(prior["cells"][anchor]),
-                            "rule": (
-                                "new-column-blank-tail-style-v1"
-                                if growth == 1
-                                else "two-new-columns-four-blank-tail-styles-v1"
-                            ),
                         },
                     )
                 )
-        # The new two-column case is atomic: all four observed blank styles
-        # must independently match their preserved old-column row anchor.
-        if growth == 2 and len(pending) != 4:
+        complete_band = len(pending) == band_count
+        if growth > 2 and not complete_band:
             continue
-        for address, evidence in pending:
+        if growth == 2 and (band_count == 4 or not complete_band):
+            # Preserve the established two-row result and receipt label.
+            pending = [item for item in pending if item[0] < short_end]
+            if len(pending) != 4:
+                continue
+            rule = "two-new-columns-four-blank-tail-styles-v1"
+        elif growth > 1 or (band_end > short_end and complete_band):
+            rule = "new-columns-complete-blank-tail-style-band-v1"
+        else:
+            # An incomplete band can only match the previously allowed first
+            # two rows. The final comparison still checks every remaining cell.
+            pending = [item for item in pending if item[0] < short_end]
+            rule = "new-column-blank-tail-style-v1"
+        for _, address, evidence in pending:
             compared["sheets"][sid]["cells"].pop(address, None)
-            admitted.append(evidence)
+            admitted.append({**evidence, "rule": rule})
     return compared, admitted
+
+
+def inspect_get_proposal_drift(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    plans: Any,
+    store: Store,
+    bindings: dict[str, Any],
+) -> dict[str, Any]:
+    """Prove the GET result and isolate exactly one changed proposal tab."""
+    def annotations(raw: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "named_ranges": raw.get("namedRanges"),
+            "merges": {
+                sheet["properties"]["sheetId"]: sheet.get("merges")
+                for sheet in raw["sheets"]
+            },
+        }
+
+    report: dict[str, Any] = {}
+    verify_get_only_output(
+        before, after, plans, store, bindings, postcondition_report=report,
+        _inspect_proposal_drift=True,
+    )
+    annotations_digest = digest(annotations(before))
+    if digest(annotations(after)) != annotations_digest:
+        raise GradebookError("Proposal-drift recovery requires unchanged merges and named ranges.")
+    return {**report, "annotations_sha256": annotations_digest}
+
+
+def _proposal_drift(
+    expected: dict[str, Any], actual: dict[str, Any], bound_ids: set[int],
+) -> dict[str, Any]:
+    expected_sheets, actual_sheets = expected["sheets"], actual["sheets"]
+    if expected["spreadsheetId"] != actual["spreadsheetId"] or set(expected_sheets) != set(actual_sheets):
+        raise GradebookError("Proposal-drift recovery requires the original tab inventory.")
+    changed = [sid for sid in expected_sheets if digest(expected_sheets[sid]) != digest(actual_sheets[sid])]
+    if len(changed) != 1 or changed[0] in bound_ids:
+        raise GradebookError("Proposal-drift recovery requires exactly one changed reference tab.")
+    sid = changed[0]
+    prior, current = expected_sheets[sid], actual_sheets[sid]
+    old_properties = copy.deepcopy(prior["properties"])
+    new_properties = copy.deepcopy(current["properties"])
+    old_rows = old_properties["gridProperties"].pop("rowCount")
+    new_rows = new_properties["gridProperties"].pop("rowCount")
+    if (
+        old_properties["title"] != "Grader Proposals"
+        or old_properties != new_properties
+        or new_rows < old_rows
+        or prior.get("columnMetadata") != current.get("columnMetadata")
+        or digest(prior.get("protectedRanges")) != digest(current.get("protectedRanges"))
+        or digest(prior.get("conditionalFormats")) != digest(current.get("conditionalFormats"))
+        or digest(prior.get("basicFilter")) != digest(current.get("basicFilter"))
+    ):
+        raise GradebookError("Proposal-drift recovery requires the same proposal tab and controls.")
+    old_cells, new_cells = prior.get("cells", {}), current.get("cells", {})
+    cell_fields: Counter[str] = Counter()
+    changed_cells = 0
+    for key in old_cells.keys() | new_cells.keys():
+        old_cell, new_cell = old_cells.get(key, {}), new_cells.get(key, {})
+        changed = [
+            field for field in old_cell.keys() | new_cell.keys()
+            if digest(old_cell.get(field)) != digest(new_cell.get(field))
+        ]
+        if changed:
+            changed_cells += 1
+            cell_fields.update(changed)
+    return {
+        "sheet_id": sid,
+        "expected_tab_sha256": digest(prior),
+        "observed_tab_sha256": digest(current),
+        "changed_cells": changed_cells,
+        "changed_cell_fields": dict(cell_fields),
+        "changed_native_fields": sorted(
+            key for key in prior.keys() | current.keys()
+            if key != "cells" and prior.get(key) != current.get(key)
+        ),
+    }
 
 
 def verify_get_only_output(
@@ -450,6 +546,7 @@ def verify_get_only_output(
     bindings: dict[str, Any],
     *,
     postcondition_report: dict[str, Any] | None = None,
+    _inspect_proposal_drift: bool = False,
 ) -> None:
     """Verify complete GET observations and every preserved native field."""
     if postcondition_report is not None and (
@@ -503,9 +600,21 @@ def verify_get_only_output(
     compared, admitted = _new_column_blank_tail_styles(
         native._state(before), expected, actual, bindings
     )
-    if digest(native._comparable(expected, owned)) != digest(
-        native._comparable(compared, owned)
-    ):
+    wanted, observed = native._comparable(expected, owned), native._comparable(compared, owned)
+    if _inspect_proposal_drift:
+        bound_ids = {sid for binding in bindings.values() for sid in binding["sheets"].values()}
+        drift = _proposal_drift(wanted, observed, bound_ids)
+        if postcondition_report is None:
+            raise GradebookError("Proposal-drift inspection requires a report.")
+        postcondition_report.update(
+            contract="GET_ONLY_PROPOSAL_DRIFT_V1",
+            before_fingerprint=native.fingerprint(before),
+            after_fingerprint=native.fingerprint(after),
+            proposal_drift=drift,
+            inherited_style_cells=len(admitted),
+        )
+        return
+    if digest(wanted) != digest(observed):
         raise GradebookError(
             "GET refresh native readback differs; never replay writes."
         )

@@ -10,17 +10,74 @@ status; this page owns cross-repository responsibilities. Procedures stay in the
 
 | Owner | Responsibility |
 | --- | --- |
-| Canvas MCP | Authoritative observations, permanent PIN source, exact identity/attempt targeting, protected GET/EDIT integrity, installed Canvas bindings, separately gated score/comment transport and readback |
-| sdmGrAss | Assignment-grader engines, participation/profile policies and fleet lifecycle |
-| GrAss | Academic policy, original paper/question evidence, saved academic results and canonical proposal/feedback exports |
-| LocalGrAss | Shared import/QC and review tools, source-bound drafts, immutable revisions and authenticated final decisions |
-| d0t | One canonical queue, current scoped assignments, original-owner coordination and outcome-driven refill |
+| Canvas MCP | Authoritative observations, retained Canvas captures and accepted-capture promotion, permanent PIN source, exact identity/attempt and grading-route targeting, protected GET/EDIT integrity, separately authorized score/comment transport and readback |
+| sdmGrAss | Canvas assignment sheet graders, fleet lifecycle and optional Sheet enrichment for the Canvas sweep |
+| GrAss | Standalone non-Canvas Sheet intake, evidence, scoring, feedback and canonical proposal and feedback exports |
+| LocalGrAss | Local intake and optical tools, aggregate retained-submission lookup, source-bound review drafts, immutable revisions, private QC and authenticated final decisions |
+| d0t | Current work orders, historical queue records and original-owner coordination under the operator’s direction |
 
 LocalGrAss owns the canonical
 [architecture](https://github.com/sirdanielm/LocalGrAss/blob/main/docs/GRASS_GREENFIELD_ARCHITECTURE_CONTRACT.md).
 A repository's source acceptance does not establish another owner's installation,
 academic admission or destination delivery. Follow current case and source
 qualification rather than treating the architecture as activation authority.
+
+## Retained Canvas submission library
+
+For a new formative fleet scan or test intake, first discover electronic
+submissions through the registered private library. Use independently verified
+`course_id + assignment_id`, with purpose `formative` or `test`, following the
+[LocalGrAss lookup guide](https://github.com/sirdanielm/LocalGrAss/blob/main/docs/CANVAS-SUBMISSION-LIBRARY.md).
+That guide owns the CLI, private registration and optional Desktop shortcut.
+`--require-capture-id` can require the currently accepted capture to match an
+explicit expectation. Titles alone cannot select an assignment.
+
+Canvas owns the retained bytes, capture verification and accepted pointer.
+Its installed archive workflow rescans current Canvas metadata/history, reuses
+verified unchanged versions, retains partial runs and admits a capture only
+after QC, library indexing and intake-receipt verification. Locate that
+workflow through the operator's private registration and runbook; a fresh
+source clone does not install it. The separate
+[content-mirror CLI](course-mirror.md) and
+[gradebook refresh](sdm-gradebook-workflow.md) have different scopes.
+Curriculum catalogs retain their capture provenance; accepting a later capture
+does not refresh an older catalog export.
+
+LocalGrAss returns aggregate `ARCHIVE_CANDIDATES` or an explicit hold. Candidates
+require subsequent exact student identity, actual Canvas attempt/source version,
+original-byte and page-completeness checks, academic form/policy and current
+eligibility. An empty or held lookup does not prove that no work exists or
+justify a zero. Preserve unavailable Canvas-history and provider-only gaps;
+Canvas GET does not refresh Google exports or provider-held student work.
+
+Teacher-folder/paper intake proceeds with independently attributed identity,
+issued form, physical attempt and ordered pages. It can qualify even when
+Canvas has no retained attachment. Keep submission contents, identities,
+private locators and capture receipts outside public curriculum catalogs and Git.
+
+## Formative review evidence
+
+Use the accepted archive to bind the exact assignment, recipient, current
+attempt at capture time, and original file version. Worksheet maps can help
+find response regions but do not prove that a file belongs to a worksheet or
+that any mark was made. A Sheet join is supplementary. Ordinary absence or
+unavailability of the Sheet does not negate independent archive evidence;
+concrete identity and version conflicts stay held.
+
+A saved grading-mode observation must match the exact external placement
+before selecting the SpeedGrader or Google Assignments workflow. Google-owned turn-ins
+need their own instructor-view membership and version proof before review.
+Metadata-only provider records do not establish original files or a current
+turn-in. A held provider case does not block independent native file review.
+A score for a Google-owned placement follows the
+[Google Return operator workflow](google-assignments-return.md); CanvasMCP
+verifies Canvas independently and does not send to the provider.
+
+A private handwriting result counts each required parent prompt at most once.
+It distinguishes visible handwriting, verified absence and unresolved evidence.
+A missing map or unverified crop can point to whole-page review; an ambiguous
+attempt or wrong worksheet must not be turned into a crop-based score proposal.
+Private outputs and archived evidence cannot authorize grade publication.
 
 ## Handoff and recovery
 
