@@ -229,16 +229,19 @@ fresh read of the bound workbook with the saved plan. Once the comparison is
 qualified on the installed revision, reconcile the original request. Its
 Canvas fetch timestamp remains the timestamp of the original GET.
 
-When Sheets adds a GET column, it can copy formatting into blank cells below
-the managed grade rows. The verified readback records a longer single-column
-band only when every row matches the contiguous right-edge formatting from
-the saved preimage. Unexpected cells, changes to grades or teacher fields,
-and changes to protections still hold the request.
+When Sheets adds GET columns, it can copy formatting into blank cells below
+the managed grade rows. For a band longer than two rows, readback checks every
+new column against the saved right edge, row by row. This includes growth by
+exactly two columns. Short formatting tails keep their existing checks.
+Unexpected cells and changes to grades, teacher fields or protections still
+hold the request.
 
 If an applied GET still matches both Canvas snapshots and the original EDIT
 and sync fields, the worker can inspect drift confined to `Grader Proposals`.
-It compares the whole workbook and returns a digest for the exact proposal-tab
-difference. Review the intervening changes before authorizing cleanup.
+It compares the workbook with the saved plan. Merged ranges on every sheet and
+workbook named ranges must match the preimage. Review the reported proposal-tab
+changes, including the changed cell count and affected fields, before using the
+digest to authorize cleanup.
 
 ```sh
 .venv/bin/python scripts/sdm_gradebook_worker.py --get-only reconcile-proposal-drift REQUEST_UUID
