@@ -9,9 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Prepared draft tools mark held, uncertain and unverified outcomes as MCP errors
-  and retain the reconciliation details.
-
 - Keep the course grade calculation available when Canvas returns null for a
   grade flag. A null `excused`, `missing`, `late`, `published` or
   `omit_from_final_grade` uses the existing behavior for an absent field.
@@ -41,9 +38,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Module inspection and publication previews label Canvas-authored item text.
-  Draft edits verify the complete source item behind each displayed preview.
-
 - Raised the dependency floors and lock to `dnspython 2.9.2` for
   [CVE-2026-128089](https://github.com/rthalley/dnspython/security/advisories/GHSA-vvf4-9x63-8xvv)
   and `opentelemetry-api 1.45.2` for
@@ -59,6 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   source change does not upgrade or restart an installed server.
 
 ### SDM fork maintenance
+
+- On December 10, 2026, module inspection and publication previews began
+  labeling Canvas-authored item text. Draft edits bind the displayed preview
+  to the complete original item. Prepared draft tools now mark held, uncertain
+  and unverified outcomes as MCP errors while retaining reconciliation details.
 
 - On December 10, 2026, the fork added an offline receipt check for a
   score-only Google Assignments Return. It binds the original intent to the
