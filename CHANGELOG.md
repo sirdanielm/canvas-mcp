@@ -54,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### SDM fork maintenance
 
+- On December 10, 2026, the GET-only worker and private archive gained an
+  optional macOS launcher that checks the reviewed bootstrap, role code and
+  Python dependencies before starting. The worker can generate the pinned
+  LaunchAgent template, and the archive installer can generate the matching
+  command arguments. [PR #108](https://github.com/sirdanielm/canvas-mcp/pull/108).
+
 - On December 10, 2026, module inspection and publication previews began
   labeling Canvas-authored item text. Draft edits bind the displayed preview
   to the complete original item. Prepared draft tools now mark held, uncertain

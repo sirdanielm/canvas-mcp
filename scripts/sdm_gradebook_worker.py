@@ -8,6 +8,7 @@ import json
 import os
 import plistlib
 import re
+import runpy
 import sys
 import uuid
 from pathlib import Path
@@ -308,7 +309,12 @@ async def run_loop(worker: Any, poll_seconds: int) -> None:
 
 
 def launch_agent(
-    path: Path, config_path: Path, config: dict[str, Any], *, get_only: bool = False
+    path: Path,
+    config_path: Path,
+    config: dict[str, Any],
+    *,
+    get_only: bool = False,
+    runtime_arguments: list[str] | None = None,
 ) -> dict[str, Any]:
     """Generate a reviewable template only; never invoke launchctl or install."""
     logs = Path(config["state_dir"]) / "refresh-worker"
@@ -317,7 +323,8 @@ def launch_agent(
         raise GradebookError("Worker log directory must be private.")
     value = {
         "Label": "org.sdm.canvas-gradebook-refresh",
-        "ProgramArguments": [
+        "ProgramArguments": runtime_arguments
+        or [
             str(ROOT / ".venv/bin/python"),
             str(ROOT / "scripts/sdm_gradebook_worker.py"),
             "--config",
@@ -343,8 +350,39 @@ def launch_agent(
     }
 
 
+def sealed_get_arguments(
+    args: argparse.Namespace, config_path: Path
+) -> list[str] | None:
+    """Resolve the optional template before opening an external client."""
+    values = (
+        args.runtime_pin,
+        args.runtime_pin_sha256,
+        args.runtime_release_manifest,
+        args.runtime_release_sha256,
+        args.runtime_bootstrap_sha256,
+    )
+    if all(value is None for value in values):
+        return None
+    if not args.get_only or any(value is None for value in values):
+        raise GradebookError(
+            "A sealed worker template requires GET-only mode and all runtime pins."
+        )
+    # This is template generation from the reviewed installation checkout.
+    # Direct script execution and module-based test runners use different sys.path.
+    launcher = runpy.run_path(str(ROOT / "scripts/sdm_macos_role_launcher.py"))
+    try:
+        return launcher["role_arguments"](
+            ROOT, *values, "get", ["--config", str(config_path), "--get-only", "run"]
+        )
+    except ValueError as exc:
+        raise GradebookError(str(exc)) from None
+
+
 async def execute(args: argparse.Namespace) -> dict[str, Any]:
     path = args.config.expanduser().absolute()
+    runtime_arguments = (
+        sealed_get_arguments(args, path) if args.command == "launch-agent" else None
+    )
     if args.command == "configure":
         return configure(path, args.credential_path, args.state_dir)
     config = load_config(path)
@@ -402,6 +440,7 @@ async def execute(args: argparse.Namespace) -> dict[str, Any]:
                     path,
                     config,
                     get_only=args.get_only,
+                    runtime_arguments=runtime_arguments,
                 )
         canvas = canvas_client() if args.command in {"once", "run"} else None
         if canvas is not None:
@@ -494,6 +533,11 @@ def parser() -> argparse.ArgumentParser:
         help="After a successful doctor check, generate a plist without installing",
     )
     launch.add_argument("--output", type=Path, required=True)
+    launch.add_argument("--runtime-pin", type=Path)
+    launch.add_argument("--runtime-pin-sha256")
+    launch.add_argument("--runtime-release-manifest", type=Path)
+    launch.add_argument("--runtime-release-sha256")
+    launch.add_argument("--runtime-bootstrap-sha256")
     return result
 
 
