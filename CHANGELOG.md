@@ -54,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### SDM fork maintenance
 
+- On December 10, 2026, module inspection and publication previews began
+  labeling Canvas-authored item text. Draft edits bind the displayed preview
+  to the complete original item. Prepared draft tools now mark held, uncertain
+  and unverified outcomes as MCP errors while retaining reconciliation details.
+
 - On December 10, 2026, the fork added an offline receipt check for a
   score-only Google Assignments Return. It binds the original intent to the
   reviewed material version. Verifying delivery requires both a recorded

@@ -8,7 +8,10 @@ operator admission, a fresh client catalog or live Canvas qualification.
 
 `inspect_module_authoring` reads an exact numeric course/module and returns its
 publication state, parent preimage digest and complete ordered item inventory.
-Use those values for a single authorized `add_draft_module_item` or
+Each item preview labels Canvas-authored text and binds all original fields,
+including fields omitted from display, with a SHA-256 digest. Pass the ordered
+previews unchanged (and the matching item preview for an edit). Use those
+values for a single authorized `add_draft_module_item` or
 `edit_draft_module_item`, retaining its durable operation ID. Only operator-listed
 courses are reachable. Do not substitute a new operation ID after an uncertain
 send: reconcile the existing saved intent and Canvas state.

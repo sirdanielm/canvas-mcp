@@ -28,6 +28,13 @@ FULL_CONTENT_TOOL_META: dict[str, Any] = {
 }
 
 
+def authoring_wire_result(value: dict[str, Any]) -> dict[str, Any]:
+    """Make holds/uncertainty explicit MCP failures while preserving receipt facts."""
+    if value.get("status") in {"HELD", "UNKNOWN", "UNVERIFIED"}:
+        return {**value, "error": value.get("reason", "Reconcile before another operation")}
+    return value
+
+
 def _text_is_error(text: str) -> bool:
     candidate = text.lstrip()
     if candidate.startswith(("Error", "❌")):

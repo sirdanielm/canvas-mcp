@@ -9,20 +9,19 @@ from mcp.types import ToolAnnotations
 from pydantic import StrictBool, StrictInt
 
 from ..core.client import fetch_all_paginated_results, make_canvas_request
+from ..core.tool_results import authoring_wire_result
 from ..core.validation import validate_params
 from .draft_assignments import _id, digest
-from .draft_module_items import DraftModuleItems, _inventory, _parent
+from .draft_module_items import (
+    DraftModuleItems,
+    _inventory,
+    _parent,
+    reviewed_module_item,
+)
 from .module_publication import ModulePublicationService
 
 READERS = frozenset({"module_authoring_status", "inspect_module_authoring", "prepare_module_publication"})
 WRITERS = frozenset({"add_draft_module_item", "edit_draft_module_item", "confirm_module_publication"})
-
-
-def _wire(value: dict[str, Any]) -> dict[str, Any]:
-    """Make holds/uncertainty explicit MCP failures while preserving receipt facts."""
-    if value.get("status") in {"HELD", "UNKNOWN", "UNVERIFIED"}:
-        return {**value, "error": value.get("reason", "Reconcile before another operation")}
-    return value
 
 
 class ModuleAuthoring:
@@ -56,9 +55,29 @@ class ModuleAuthoring:
                 self.journal / "publication", course_id=course, module_id=module, enabled=True)
         return self.publications[key]
 
+    async def resolve_preimages(
+        self, course: str, module: str, expected: list[dict[str, Any]]
+    ) -> list[dict[str, Any]] | None:
+        """Recover exact source dictionaries for unchanged legacy intent fingerprints."""
+        if not any("preimage_sha256" in item for item in expected):
+            return expected  # Legacy clients already supply raw preimages.
+        try:
+            current = await fetch_all_paginated_results(f"/courses/{course}/modules/{module}/items")
+            if _inventory(current, module):
+                # Preserve exact raw clients even when Canvas adds a field of this name.
+                if digest(current) == digest(expected):
+                    return current
+                review = [reviewed_module_item(item) for item in current]
+                if digest(review) == digest(expected):
+                    return current
+        except Exception:
+            # No stable complete read means no preimage can authorize this operation.
+            return None
+        return None
+
     async def inspect(self, course: str, module: str) -> dict[str, Any]:
         if not self.permits(course, module):
-            return _wire({"status": "HELD", "reason": "Target outside operator course scope"})
+            return authoring_wire_result({"status": "HELD", "reason": "Target outside operator course scope"})
         base = f"/courses/{course}/modules/{module}"
         try:
             parent = await make_canvas_request("get", base)
@@ -72,7 +91,8 @@ class ModuleAuthoring:
                 raise ValueError("Incomplete or changed inventory")
             return {"status": "REVIEW", "course_id": course, "module_id": module,
                     "expected_parent_published": parent["published"],
-                    "expected_parent_sha256": digest(parent), "expected_items": items}
+                    "expected_parent_sha256": digest(parent),
+                    "expected_items": [reviewed_module_item(item) for item in items]}
         except Exception:
             return {"status": "HELD", "reason": "Exact stable module evidence unavailable"}
 
@@ -92,7 +112,7 @@ def register_module_authoring_tools(mcp: FastMCP, service: ModuleAuthoring) -> N
     @validate_params
     async def inspect_module_authoring(course_id: str, module_id: str) -> dict[str, Any]:
         """Read exact parent publication and ordered item preimages, without student data."""
-        return _wire(await service.inspect(course_id, module_id))
+        return authoring_wire_result(await service.inspect(course_id, module_id))
 
     @mcp.tool(annotations=ToolAnnotations(destructive_hint=False, idempotent_hint=False))
     @validate_params
@@ -104,11 +124,14 @@ def register_module_authoring_tools(mcp: FastMCP, service: ModuleAuthoring) -> N
     ) -> dict[str, Any]:
         """Add one unpublished Assignment or SubHeader; preserve parent publication and peers."""
         if not service.permits(course_id, module_id):
-            return _wire({"status": "HELD", "reason": "Target outside operator course scope"})
-        return _wire(await service.items.execute(
+            return authoring_wire_result({"status": "HELD", "reason": "Target outside operator course scope"})
+        preimages = await service.resolve_preimages(course_id, module_id, expected_items)
+        if preimages is None:
+            return authoring_wire_result({"status": "HELD", "reason": "Reviewed item inventory changed or unavailable"})
+        return authoring_wire_result(await service.items.execute(
             operation_id=operation_id, course_id=course_id, module_id=module_id,
-            item_type=item_type, position=position, expected_items=expected_items,
-            existing_item_ids=[str(i.get("id", "")) for i in expected_items],
+            item_type=item_type, position=position, expected_items=preimages,
+            existing_item_ids=[str(i.get("id", "")) for i in preimages],
             expected_parent_sha256=expected_parent_sha256,
             expected_parent_published=expected_parent_published,
             published=False, title=title, assignment_id=assignment_id))
@@ -123,11 +146,17 @@ def register_module_authoring_tools(mcp: FastMCP, service: ModuleAuthoring) -> N
     ) -> dict[str, Any]:
         """Edit only an unpublished item's position/indent, or a SubHeader title; never publish."""
         if not service.permits(course_id, module_id):
-            return _wire({"status": "HELD", "reason": "Target outside operator course scope"})
-        return _wire(await service.items.edit(
+            return authoring_wire_result({"status": "HELD", "reason": "Target outside operator course scope"})
+        matches = [i for i, item in enumerate(expected_items) if digest(item) == digest(expected_item)]
+        if len(matches) != 1:
+            return authoring_wire_result({"status": "HELD", "reason": "Expected item is not an exact inventory member"})
+        preimages = await service.resolve_preimages(course_id, module_id, expected_items)
+        if preimages is None:
+            return authoring_wire_result({"status": "HELD", "reason": "Reviewed item inventory changed or unavailable"})
+        return authoring_wire_result(await service.items.edit(
             operation_id=operation_id, course_id=course_id, module_id=module_id,
-            item_id=item_id, content=content, expected_item=expected_item,
-            expected_items=expected_items, expected_parent_sha256=expected_parent_sha256,
+            item_id=item_id, content=content, expected_item=preimages[matches[0]],
+            expected_items=preimages, expected_parent_sha256=expected_parent_sha256,
             expected_parent_published=expected_parent_published, published=False))
 
     if not service.publication_enabled:
@@ -141,8 +170,8 @@ def register_module_authoring_tools(mcp: FastMCP, service: ModuleAuthoring) -> N
         """Preview a container-only publication; token does not establish human approval."""
         publisher = service.publication(course_id, module_id)
         if publisher is None:
-            return _wire({"status": "HELD", "reason": "Publication target unavailable"})
-        return _wire(await publisher.prepare(operation_id=operation_id, purpose=purpose))
+            return authoring_wire_result({"status": "HELD", "reason": "Publication target unavailable"})
+        return authoring_wire_result(await publisher.prepare(operation_id=operation_id, purpose=purpose))
 
     @mcp.tool(annotations=ToolAnnotations(destructive_hint=True, idempotent_hint=False))
     @validate_params
@@ -157,6 +186,6 @@ def register_module_authoring_tools(mcp: FastMCP, service: ModuleAuthoring) -> N
         """
         publisher = service.publication(course_id, module_id)
         if publisher is None:
-            return _wire({"status": "HELD", "reason": "Publication target unavailable"})
-        return _wire(await publisher.confirm(operation_id=operation_id, purpose=purpose,
+            return authoring_wire_result({"status": "HELD", "reason": "Publication target unavailable"})
+        return authoring_wire_result(await publisher.confirm(operation_id=operation_id, purpose=purpose,
                                        confirmation_token=confirmation_token))
