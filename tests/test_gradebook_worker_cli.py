@@ -1,10 +1,12 @@
 """Worker CLI lifecycle checks with injected local collaborators only."""
 
 import asyncio
+import hashlib
 import importlib.util
 import json
 import os
 import plistlib
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -489,3 +491,124 @@ print('dotenv import guard verified')
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "dotenv import guard verified"
+
+
+async def test_sealed_get_template_contains_reviewed_bootstrap_and_fixed_role(
+    configured,
+    monkeypatch,
+):
+    class Google:
+        async def close(self):
+            pass
+
+    async def ready(*_args, **_kwargs):
+        return {"state": "READY"}
+
+    monkeypatch.setattr(cli, "google_client", lambda *_: Google())
+    monkeypatch.setattr(cli, "doctor", ready)
+    output = configured.parent / "sealed.plist"
+    pin = configured.parent / "role.json"
+    manifest = configured.parent / "reviewed-release.json"
+    result = await cli.execute(
+        args(
+            configured,
+            "--get-only",
+            "launch-agent",
+            "--output",
+            str(output),
+            "--runtime-pin",
+            str(pin),
+            "--runtime-pin-sha256",
+            "1" * 64,
+            "--runtime-release-manifest",
+            str(manifest),
+            "--runtime-release-sha256",
+            "2" * 64,
+            "--runtime-bootstrap-sha256",
+            "3" * 64,
+        )
+    )
+    assert result["installed"] is result["started"] is False
+    saved = plistlib.loads(output.read_bytes())["ProgramArguments"]
+    assert saved[:3] == ["/usr/bin/python3", "-ISB", "-c"]
+    assert saved[4:] == [
+        str(cli.ROOT / "scripts/sdm_macos_role_runtime.py"),
+        "3" * 64,
+        "exec",
+        "--source",
+        str(cli.ROOT),
+        "--pin",
+        str(pin),
+        "--expected-pin-sha256",
+        "1" * 64,
+        "--release-manifest",
+        str(manifest),
+        "--expected-release-sha256",
+        "2" * 64,
+        "--role",
+        "get",
+        "--",
+        str(cli.ROOT / "scripts/sdm_gradebook_worker.py"),
+        "--config",
+        str(configured),
+        "--get-only",
+        "run",
+    ]
+
+
+@pytest.mark.parametrize("get_only", [True, False])
+async def test_incomplete_or_full_sync_runtime_template_stops_before_doctor(
+    configured,
+    monkeypatch,
+    get_only,
+):
+    output = configured.parent / "rejected.plist"
+    monkeypatch.setattr(
+        cli, "google_client", lambda *_: pytest.fail("unexpected client")
+    )
+    flags = ["--get-only"] if get_only else []
+    with pytest.raises(GradebookError, match="GET-only mode and all runtime pins"):
+        await cli.execute(
+            args(
+                configured,
+                *flags,
+                "launch-agent",
+                "--output",
+                str(output),
+                "--runtime-pin",
+                str(configured.parent / "role.json"),
+            )
+        )
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_launcher_executes_only_its_reviewed_bootstrap_bytes(tmp_path, changed):
+    launcher = runpy.run_path(str(ROOT / "scripts/sdm_macos_role_launcher.py"))
+    bootstrap = tmp_path / "scripts/sdm_macos_role_runtime.py"
+    bootstrap.parent.mkdir()
+    reviewed = b'print("fixture bootstrap started")'
+    bootstrap.write_bytes(reviewed + (b"\n" if changed else b""))
+    cmd = launcher["role_arguments"](
+        tmp_path,
+        tmp_path / "role.json",
+        "1" * 64,
+        tmp_path / "release.json",
+        "2" * 64,
+        hashlib.sha256(reviewed).hexdigest(),
+        "archive",
+        ["--help"],
+    )
+    # Exercise the exact stored -c prelude with the CI interpreter on every OS
+    # that implements the macOS no-follow file open used by this launcher.
+    if not hasattr(os, "O_NOFOLLOW"):
+        pytest.skip("requires no-follow file open")
+    result = subprocess.run([sys.executable, *cmd[1:]], capture_output=True, text=True)
+    if changed:
+        assert result.returncode and "HELD" in result.stderr
+        assert not result.stdout
+    else:
+        assert (
+            result.returncode == 0
+            and result.stdout.strip() == "fixture bootstrap started"
+        )
