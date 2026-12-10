@@ -121,6 +121,26 @@ authorization/readback. Printed forms, keys and private registration evidence
 remain outside this public documentation; a retained version does not prove
 which form a student received.
 
+## Formative sizing and section due dates
+
+Check the current syllabus and course plan before drafting. Where the chemistry
+profile uses a 5–40-point formative scale, 40 is the per-assignment ceiling,
+not a target and not a cap for summative assessments. When Advanced has
+appreciably more work, typical Core/Advanced splits are 30/40 for larger
+assignments and 20/30 for smaller ones. Lighter practice can use lower totals.
+
+Before preview, match each Canvas assignment maximum to the sum of its embedded
+rubric. Map any larger worksheet raw scale explicitly to the Canvas scale while
+preserving approved criteria and track requirements. This is an authoring rule,
+not permission to clamp grades or retroactively edit published work.
+
+Use the due date approved for each section. When the chemistry course plan uses
+the first assigned date as the due date, take it from the section's calendar
+entry for the initial assignment. Bind real section identifiers, honor the course
+time zone, and preserve unrelated availability and publication. If an assigned
+date cannot be verified, hold the date for review rather than guessing or giving
+all sections the same date.
+
 ## Description formatting
 
 Daniel's October 20–21, 2026 assignment-format preference follows 2.4a: do not
@@ -149,7 +169,9 @@ uploads, text entry or paper hand-in, describe the corresponding submission
 action. Apply the yellow highlight and underline styling to the banner.
 
 Before publishing an item or replacing a published link, verify each student
-resource under the approved audience and school's sharing policy. Check the
+resource under the approved audience and school's sharing policy. Use link-viewer
+access with discoverability off only if it is approved for that exact student-facing
+worksheet or deck; record any policy restriction rather than widening access. Check the
 exact file and keep teacher keys, presenter notes, completed work and folders
 within their existing access boundaries.
 
@@ -230,7 +252,8 @@ Do not store API tokens, student data or full Canvas responses in Git.
 
 - Correct course and object IDs
 - Correct Core or Advanced scope
-- Exact assignment points and rubric total
+- Exact assignment points, rubric total and applicable formative sizing
+- Each section's due date matches its approved course plan and calendar
 - Expected description links and closing punctuation
 - Expected assignment, item and module publication states
 - Expected module order and item types

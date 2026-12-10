@@ -282,6 +282,12 @@ observation.
 
 ### Individual Canvas scores and feedback
 
+For Google Assignments LTI, verify the **saved grading owner** of the exact
+placement first. Canvas SpeedGrader uses the ordinary route below. A
+Google-owned placement uses the [score-only Google Return workflow](docs/google-assignments-return.md)
+with separate provider acknowledgement and Canvas readback, not a Canvas
+writer or CSV fallback.
+
 Use the configured `canvas-writer` connection. Resolve the course, assignment,
 recipient and actual attempt privately. Check previous receipts and the current
 submission. For a score, call `preview_canvas_score` with the exact value.

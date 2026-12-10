@@ -69,6 +69,9 @@ before selecting the SpeedGrader or Google Assignments workflow. Google-owned tu
 need their own instructor-view membership and version proof before review.
 Metadata-only provider records do not establish original files or a current
 turn-in. A held provider case does not block independent native file review.
+A score for a Google-owned placement follows the
+[Google Return operator workflow](google-assignments-return.md); CanvasMCP
+verifies Canvas independently and does not send to the provider.
 
 A private handwriting result counts each required parent prompt at most once.
 It distinguishes visible handwriting, verified absence and unresolved evidence.
