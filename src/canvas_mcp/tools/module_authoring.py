@@ -71,7 +71,8 @@ class ModuleAuthoring:
                 if digest(review) == digest(expected):
                     return current
         except Exception:
-            pass
+            # No stable complete read means no preimage can authorize this operation.
+            return None
         return None
 
     async def inspect(self, course: str, module: str) -> dict[str, Any]:
