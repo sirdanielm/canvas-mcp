@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Prepared draft tools mark held, uncertain and unverified outcomes as MCP errors
+  and retain the reconciliation details.
+
 - Keep the course grade calculation available when Canvas returns null for a
   grade flag. A null `excused`, `missing`, `late`, `published` or
   `omit_from_final_grade` uses the existing behavior for an absent field.
@@ -37,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behavior.
 
 ### Security
+
+- Module inspection and publication previews label Canvas-authored item text.
+  Draft edits verify the complete source item behind each displayed preview.
 
 - Raised the dependency floors and lock to `dnspython 2.9.2` for
   [CVE-2026-128089](https://github.com/rthalley/dnspython/security/advisories/GHSA-vvf4-9x63-8xvv)

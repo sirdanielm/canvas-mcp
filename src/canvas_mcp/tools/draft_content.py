@@ -12,6 +12,7 @@ from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from ..core.client import fetch_all_paginated_results, make_canvas_request
+from ..core.tool_results import authoring_wire_result
 from ..core.validation import validate_params
 from .draft_assignments import (
     PLATFORM_HOLD,
@@ -138,18 +139,19 @@ def register_draft_content_tools(mcp: FastMCP, prepared: PreparedAssignments) ->
             prepared.entries()
             entry = prepared.prepared_modules[key]
             prepared.service.initialize_journal()
-            return await prepared.module_items.execute(**entry)
+            result = await prepared.module_items.execute(**entry)
         except Exception:
-            return _result("HELD", "Prepared module entry unavailable; reconcile any saved intent")
+            result = _result("HELD", "Prepared module entry unavailable; reconcile any saved intent")
+        return authoring_wire_result(result)
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
     @validate_params
     async def inspect_prepared_draft_assignment(key: str) -> dict[str, Any]:
         """Inspect a named prepared assignment without writing local or Canvas state."""
-        return await prepared.inspect(key)
+        return authoring_wire_result(await prepared.inspect(key))
 
     @mcp.tool(annotations=ToolAnnotations(destructive_hint=False, idempotent_hint=False))
     @validate_params
     async def apply_prepared_draft_assignment(key: str) -> dict[str, Any]:
         """Apply an authorized named draft only; cannot push grades or change Published."""
-        return await prepared.apply(key)
+        return authoring_wire_result(await prepared.apply(key))
