@@ -55,10 +55,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### SDM fork maintenance
 
 - On December 10, 2026, the fork added an offline receipt check for a
-  score-only Google Assignments Return. It compares the original intent and
-  provider acknowledgement with Canvas readback for the same attempt, score
-  and material version. An uncertain Return stays in reconciliation even when
-  the expected score appears in Canvas. The operator performs the Return.
+  score-only Google Assignments Return. It binds the original intent to the
+  reviewed material version. Verifying delivery requires both a recorded
+  provider acknowledgement and Canvas readback of the expected score on the
+  same attempt. An uncertain Return stays in reconciliation even when the
+  expected score appears in Canvas. The operator performs the Return.
   [PR #106](https://github.com/sirdanielm/canvas-mcp/pull/106).
 - On December 10, 2026, the chemistry authoring guide clarified how to match
   formative points to the embedded rubric and how to set section due dates
