@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from ..core.client import fetch_all_paginated_results, make_canvas_request
 from ..core.untrusted_content import contains_fence_markers, fence_untrusted_inline
@@ -30,7 +30,7 @@ def _sha256(value: Any) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
-def _inventory(value: Any, module: str) -> bool:
+def _inventory(value: Any, module: str) -> TypeGuard[list[dict[str, Any]]]:
     """Require one complete, ordered module inventory, including exact positions."""
     return (isinstance(value, list)
             and all(isinstance(i, dict) and "error" not in i and _id(str(i.get("id", "")))
