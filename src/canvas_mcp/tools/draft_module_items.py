@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from ..core.client import fetch_all_paginated_results, make_canvas_request
-from ..core.untrusted_content import contains_fence_markers
+from ..core.untrusted_content import contains_fence_markers, fence_untrusted_inline
 from .draft_assignments import (
     PLATFORM_HOLD,
     SAFE_TYPES,
@@ -30,7 +30,7 @@ def _sha256(value: Any) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
-def _inventory(value: Any, module: str) -> bool:
+def _inventory(value: Any, module: str) -> TypeGuard[list[dict[str, Any]]]:
     """Require one complete, ordered module inventory, including exact positions."""
     return (isinstance(value, list)
             and all(isinstance(i, dict) and "error" not in i and _id(str(i.get("id", "")))
@@ -38,6 +38,27 @@ def _inventory(value: Any, module: str) -> bool:
                     and type(i.get("position")) is int and i["position"] == index
                     for index, i in enumerate(value, 1))
             and len({str(i["id"]) for i in value}) == len(value))
+
+
+def reviewed_module_item(item: dict[str, Any]) -> dict[str, Any]:
+    """Display only bounded fields and bind every original field to the preimage."""
+    review = {key: item[key] for key in ("id", "module_id", "position")}
+    review["preimage_sha256"] = digest(item)
+    if type(item.get("published")) is bool:
+        review["published"] = item["published"]
+    if type(item.get("indent")) is int:
+        review["indent"] = item["indent"]
+    if _id(str(item.get("content_id", ""))):
+        review["content_id"] = item["content_id"]
+    kind = item.get("type")
+    if isinstance(kind, str):
+        known = {"Assignment", "SubHeader", "ExternalUrl", "ExternalTool", "Page",
+                 "File", "Quiz", "Discussion"}
+        review["type"] = kind if kind in known else fence_untrusted_inline(kind, "module item type")
+    for key, label in (("title", "module item title"), ("external_url", "module item URL")):
+        if isinstance(item.get(key), str):
+            review[key] = fence_untrusted_inline(item[key], label)
+    return review
 
 
 def _parent_unchanged(before: dict[str, Any], after: Any, course: str,

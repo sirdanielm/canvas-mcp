@@ -347,3 +347,18 @@ async def test_real_client_form_encoding_and_single_transport_attempt(tmp_path, 
     assert result["status"] == ("VERIFIED_PUBLISHED" if put_status == 200 else "UNKNOWN")
     assert sum(request.method == "PUT" for request in calls) == 1
     assert not any(request.method in {"POST", "DELETE"} for request in calls)
+
+
+@pytest.mark.asyncio
+async def test_publication_preview_fences_titles_and_hashes_complete_input(case):
+    from canvas_mcp.core.untrusted_content import fence_untrusted_inline
+    from canvas_mcp.tools.draft_assignments import digest
+
+    service, state, _, _ = case
+    entry = item(title="Reading log", additional_note="Internal annotation")
+    with_items(state, [entry])
+    _, preview = await prepared(service)
+    assert preview["items"][0]["title"] == fence_untrusted_inline("Reading log", "module item title")
+    assert preview["items"][0]["preimage_sha256"] == digest(entry)
+    assert "Internal annotation" not in str(preview)
+    assert state["items"][0]["title"] == "Reading log"

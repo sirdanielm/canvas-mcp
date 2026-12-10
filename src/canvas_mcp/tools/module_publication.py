@@ -27,6 +27,7 @@ from .draft_assignments import (
     digest,
     private_storage_supported,
 )
+from .draft_module_items import reviewed_module_item
 
 # Only the intentional publication state and its timestamp may change. Linked
 # content, items and every other returned module field must match in full.
@@ -172,8 +173,7 @@ class ModulePublicationService:
                           course_id=self.course_id, module_id=self.module_id, purpose=purpose,
                           effect=_EFFECT, expected_parent_published=False,
                           intended_parent_published=True, item_count=len(snapshot["items"]),
-                          items=[{k: item[k] for k in ("id", "type", "position", "published", "content_id", "title")
-                                  if k in item} for item in snapshot["items"]],
+                          items=[reviewed_module_item(item) for item in snapshot["items"]],
                           linked_assignment_ids=list(snapshot["assignments"]),
                           snapshot_sha256=digest(snapshot),
                           confirmation_token=self.guard.issue(self._fingerprint(operation_id, purpose, snapshot)),
