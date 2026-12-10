@@ -134,8 +134,9 @@ rubric. Map any larger worksheet raw scale explicitly to the Canvas scale while
 preserving approved criteria and track requirements. This is an authoring rule,
 not permission to clamp grades or retroactively edit published work.
 
-Use each section's first assigned date from the course calendar, not a later
-continuation or review date. Bind real section identifiers, honor the course
+Use the due date approved for each section. When the chemistry course plan uses
+the first assigned date as the due date, take it from the section's calendar
+entry for the initial assignment. Bind real section identifiers, honor the course
 time zone, and preserve unrelated availability and publication. If an assigned
 date cannot be verified, hold the date for review rather than guessing or giving
 all sections the same date.
@@ -252,7 +253,7 @@ Do not store API tokens, student data or full Canvas responses in Git.
 - Correct course and object IDs
 - Correct Core or Advanced scope
 - Exact assignment points, rubric total and applicable formative sizing
-- Dates match each section's first assigned calendar date
+- Each section's due date matches its approved course plan and calendar
 - Expected description links and closing punctuation
 - Expected assignment, item and module publication states
 - Expected module order and item types
