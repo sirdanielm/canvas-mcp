@@ -54,6 +54,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### SDM fork maintenance
 
+- On December 10, 2026, the fork added an offline receipt check for a
+  score-only Google Assignments Return. It binds the original intent to the
+  reviewed material version. Verifying delivery requires both a recorded
+  provider acknowledgement and Canvas readback of the expected score on the
+  same attempt. An uncertain Return stays in reconciliation even when the
+  expected score appears in Canvas. The operator performs the Return.
+  [PR #106](https://github.com/sirdanielm/canvas-mcp/pull/106).
+- On December 10, 2026, the chemistry authoring guide clarified how to match
+  formative points to the embedded rubric and how to set section due dates
+  from the approved course plan. Link-viewer access with discoverability off
+  requires approval for the specific student-facing worksheet or deck.
+  [PR #107](https://github.com/sirdanielm/canvas-mcp/pull/107).
+- On December 10, 2026, the worker runbook documented how a GET refresh checks
+  inherited blank-cell formatting across newly added columns and which workbook
+  changes can hold a proposal recovery.
+  [PR #109](https://github.com/sirdanielm/canvas-mcp/pull/109).
+- On December 5, 2026, the fork’s GET verifier added support for a complete
+  inherited formatting band when Sheets adds exactly two columns. The proposal
+  recovery command reports changes confined to `Grader Proposals` and requires
+  the reviewed digest before clearing queue metadata. Changes to merged or
+  named ranges hold recovery.
+  [PR #104](https://github.com/sirdanielm/canvas-mcp/pull/104),
+  [PR #105](https://github.com/sirdanielm/canvas-mcp/pull/105).
+- On December 4–5, 2026, the operator manual linked the GET receipt watcher
+  and the maintained EDIT and authoring procedures. The formative guidance
+  documented how to establish the grading owner and verify the original
+  turn-in before evaluating participation.
+  [PR #102](https://github.com/sirdanielm/canvas-mcp/pull/102),
+  [PR #103](https://github.com/sirdanielm/canvas-mcp/pull/103).
+
 - On December 2, 2026, the fork added an offline comparison of the ordinary
   Canvas writer installation. The operator saved a private baseline and compared
   it with a second observation of the same installation. This lets an operator
