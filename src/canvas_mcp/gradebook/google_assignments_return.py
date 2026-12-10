@@ -126,13 +126,16 @@ def _canvas(
     return row, observed
 
 
-def _current(row: dict[str, Any], score: Any, observed_at: datetime) -> bool:
+def _current(
+    row: dict[str, Any], score: Decimal, earliest: datetime, observed_at: datetime
+) -> bool:
     posted, graded = _time(row.get("posted_at")), _time(row.get("graded_at"))
     return (
         _points(row.get("score")) == _points(row.get("entered_score")) == score
         and row.get("workflow_state") == "graded"
         and posted is not None
         and graded is not None
+        and earliest <= min(posted, graded)
         and max(posted, graded) <= observed_at
     )
 
@@ -147,8 +150,9 @@ def evaluate(packet: dict[str, Any]) -> dict[str, str]:
     target = _object(packet.get("target"))
     scope = _scope(target)
     submitted = _time(target.get("submitted_at"))
-    score, maximum = _points(target.get("score")), _points(
-        target.get("points_possible")
+    score, maximum = (
+        _points(target.get("score")),
+        _points(target.get("points_possible")),
     )
     if (
         not all(scope)
@@ -167,6 +171,16 @@ def evaluate(packet: dict[str, Any]) -> dict[str, str]:
     if phase not in ("NO_PRIOR_INTENT", "INTENT_RECORDED", "SEND_UNKNOWN", RETURNED):
         raise InvalidPacket("Unknown private case history.")
     no_prior_intent = phase == "NO_PRIOR_INTENT"
+    if no_prior_intent and any(
+        journal.get(field) is not None
+        for field in (
+            "intent_ref",
+            "intent_at",
+            "acknowledgement_ref",
+            "acknowledged_at",
+        )
+    ):
+        return _result("RECONCILE_NO_REPLAY", provider="CONFLICTING_JOURNAL")
     owner_hold = (
         _result("HOLD_GRADING_OWNER")
         if no_prior_intent
@@ -194,6 +208,7 @@ def evaluate(packet: dict[str, Any]) -> dict[str, str]:
         return owner_hold
 
     before, before_at = _canvas(packet.get("canvas_before"), origin, scope, submitted)
+    material = target.get("material_version_ref")
     # Intent is never inferred from the appearance of a score in Canvas.
     if no_prior_intent:
         if packet.get("canvas_after") is not None:
@@ -204,7 +219,8 @@ def evaluate(packet: dict[str, Any]) -> dict[str, str]:
         if (
             _scope(google) != scope
             or google.get("placement_ref") != placement
-            or not _ref(google.get("material_version_ref"))
+            or not _ref(material)
+            or google.get("material_version_ref") != material
             or _time(google.get("canvas_submitted_at")) != submitted
             or turned_in is None
             or google_at is None
@@ -217,7 +233,7 @@ def evaluate(packet: dict[str, Any]) -> dict[str, str]:
         if (
             google.get("state") == "RETURNED"
             and _points(google["score"]) == score
-            and _current(before, score, before_at)
+            and _current(before, score, submitted, before_at)
         ):
             return _result(
                 "ALREADY_CURRENT_NO_SEND",
@@ -238,6 +254,11 @@ def evaluate(packet: dict[str, Any]) -> dict[str, str]:
     started = _time(journal.get("intent_at"))
     if (
         _scope(journal) != scope
+        or journal.get("canvas_origin") != origin
+        or _time(journal.get("canvas_submitted_at")) != submitted
+        or _points(journal.get("points_possible")) != maximum
+        or not _ref(material)
+        or journal.get("material_version_ref") != material
         or journal.get("placement_ref") != placement
         or not _ref(journal.get("intent_ref"))
         or not _ref(journal.get("approval_ref"))
@@ -279,13 +300,7 @@ def evaluate(packet: dict[str, Any]) -> dict[str, str]:
             provider=provider,
             canvas="STATUS_OR_COMMENTS_CHANGED",
         )
-    posted, graded = _time(after["posted_at"]), _time(after["graded_at"])
-    if (
-        _current(after, score, after_at)
-        and posted is not None
-        and graded is not None
-        and min(posted, graded) >= started
-    ):
+    if _current(after, score, started, after_at):
         if provider == RETURNED:
             return _result("VERIFIED_POSTED", provider=provider, canvas="EXACT_POSTED")
         return _result("RECONCILE_NO_REPLAY", provider=provider, canvas="EXACT_POSTED")

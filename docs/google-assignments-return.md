@@ -80,21 +80,25 @@ Use a mode-0700 private directory and a mode-0600 regular input file.
 | Field | Private input (object unless noted) |
 | --- | --- |
 | `contract`, `canvas_origin` | `GOOGLE_ASSIGNMENTS_RETURN_V1`; the registered Canvas HTTPS origin. |
-| `target` | `course_id`, `assignment_id`, `user_id`, `submission_id`, `attempt` (positive integers or canonical numeric strings); exact Canvas `submitted_at`; approved/proposed `score` and `points_possible` (numbers or decimal strings). |
+| `target` | `course_id`, `assignment_id`, `user_id`, `submission_id`, `attempt` (positive integers or canonical numeric strings); exact Canvas `submitted_at`; approved/proposed `score` and `points_possible` (numbers or decimal strings). For Google-owned work, include the SHA-256 `material_version_ref` from the reviewed material manifest. |
 | `owner_observation` | Exact `course_id`, `assignment_id`, `points_possible`, `observed_at`; `source: SAVED_INSTRUCTOR_LTI_SETTINGS`; `grading_owner: GOOGLE_ASSIGNMENTS` or `CANVAS_SPEEDGRADER`; exact saved Google `placement_url`; and `placement_ref`, SHA-256 of that URL's UTF-8 bytes. Do not infer the owner from the URL. |
 | `google_before` (preview only) | Exact five scope fields mapped from instructor evidence, `placement_ref`, SHA-256 `material_version_ref` of the independently verified material manifest, `canvas_submitted_at`, `provider_turned_in_at`, `observed_at`, `points_possible`, `state` (`TURNED_IN` or `RETURNED`), `feedback_status: NONE` if verified, and `score` (null when absent). |
-| `canvas_before`, `canvas_after` (latter only on readback) | Exact `request_url` without query (`<origin>/api/v1/courses/<course_id>/assignments/<assignment_id>/submissions/<user_id>`), `observed_at`, and unchanged native `submission` response with complete `submission_comments`. Capture request options separately if needed for audit. |
-| `journal` | `phase: NO_PRIOR_INTENT` only when existing owner history has been checked and is clear. Otherwise preserve `INTENT_RECORDED`, `SEND_UNKNOWN`, or `RETURN_ACKNOWLEDGED`; include exact five scope fields, `placement_ref`, `score`, `channel: GOOGLE_ASSIGNMENTS_RETURN_SCORE_ONLY`, `intent_at`, and `intent_ref` and `approval_ref` (SHA-256 of the original private receipts). `RETURN_ACKNOWLEDGED` additionally requires `acknowledged_at` and SHA-256 `acknowledgement_ref` of the actual acknowledgement. |
+| `canvas_before`, `canvas_after` (latter only on readback) | Exact `request_url` without query (`<origin>/api/v1/courses/<course_id>/assignments/<assignment_id>/submissions/<user_id>`), `observed_at`, and unchanged native `submission` response with complete `submission_comments`. Canvas can represent an unexcused submission with native `null` or `false`; an absent field or an excused submission is held. Capture request options separately if needed for audit. |
+| `journal` | `phase: NO_PRIOR_INTENT` only when existing owner history has been checked and is clear. Otherwise preserve `INTENT_RECORDED`, `SEND_UNKNOWN`, or `RETURN_ACKNOWLEDGED`; include the original five scope fields, canonical `canvas_origin` without a trailing slash, `canvas_submitted_at`, `placement_ref`, `material_version_ref`, `score`, `points_possible`, `channel: GOOGLE_ASSIGNMENTS_RETURN_SCORE_ONLY`, `intent_at`, and `intent_ref` and `approval_ref` (SHA-256 of the original private receipts). `RETURN_ACKNOWLEDGED` additionally requires `acknowledged_at` and SHA-256 `acknowledgement_ref` of the actual acknowledgement. |
 
 Use observed ISO 8601 timestamps with a timezone. Do not substitute file
 modification times or new approval references for missing original evidence.
 If approval or acknowledgement is missing, recover the genuine original
-receipt; do not synthesize one.
+receipt; do not synthesize one. A no-prior-intent phase paired with an intent
+or acknowledgement reference or timestamp goes to reconciliation. If an older
+packet lacks an original binding, recover it from the retained evidence before
+claiming verified delivery.
 
 - **`PREVIEW_ONLY`** is not approval. **`USE_STANDARD_SPEEDGRADER_REVIEW`**
   exits this lane, not its normal approval or targeting process.
 - **`ALREADY_CURRENT_NO_SEND`** closes an already-returned, independently
-  posted score with no new action.
+  posted score with no new action. Both Canvas posting and grading timestamps
+  must fall between the current attempt's submission and the Canvas observation.
 - **`VERIFIED_POSTED`** requires recorded Google acknowledgement and exact
   current Canvas readback. It describes what both systems evidenced.
 - **`RECONCILE_NO_REPLAY`** preserves the intent even when Canvas has the exact

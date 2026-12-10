@@ -12,6 +12,7 @@ from canvas_mcp.gradebook.google_assignments_return import CONTRACT, evaluate, m
 ORIGIN = "https://canvas.example.test"
 PLACEMENT_URL = "https://assignments.google.com/lti/a/example"
 PLACEMENT = hashlib.sha256(PLACEMENT_URL.encode()).hexdigest()
+MATERIAL = "b" * 64
 SUBMITTED = "2026-12-04T21:50:00Z"
 OWNER_READ = "2026-12-04T22:00:00Z"
 GOOGLE_READ = "2026-12-04T22:01:00Z"
@@ -59,6 +60,7 @@ def packet(*, phase: str = "NO_PRIOR_INTENT", result: bool = False) -> dict[str,
         "target": {
             **SCOPE,
             "submitted_at": SUBMITTED,
+            "material_version_ref": MATERIAL,
             "score": "40",
             "points_possible": "40.0",
         },
@@ -76,7 +78,7 @@ def packet(*, phase: str = "NO_PRIOR_INTENT", result: bool = False) -> dict[str,
         "google_before": {
             **SCOPE,
             "placement_ref": PLACEMENT,
-            "material_version_ref": "b" * 64,
+            "material_version_ref": MATERIAL,
             "state": "TURNED_IN",
             "feedback_status": "NONE",
             "score": None,
@@ -85,17 +87,22 @@ def packet(*, phase: str = "NO_PRIOR_INTENT", result: bool = False) -> dict[str,
             "canvas_submitted_at": SUBMITTED,
             "observed_at": GOOGLE_READ,
         },
-        "journal": {
-            "phase": phase,
-            **SCOPE,
-            "channel": "GOOGLE_ASSIGNMENTS_RETURN_SCORE_ONLY",
-            "placement_ref": PLACEMENT,
-            "approval_ref": "c" * 64,
-            "intent_ref": "d" * 64,
-            "intent_at": INTENT,
-            "score": 40,
-        },
+        "journal": {"phase": phase},
     }
+    if phase != "NO_PRIOR_INTENT":
+        value["journal"].update(
+            **SCOPE,
+            canvas_origin=ORIGIN,
+            canvas_submitted_at=SUBMITTED,
+            channel="GOOGLE_ASSIGNMENTS_RETURN_SCORE_ONLY",
+            placement_ref=PLACEMENT,
+            material_version_ref=MATERIAL,
+            points_possible=40,
+            approval_ref="c" * 64,
+            intent_ref="d" * 64,
+            intent_at=INTENT,
+            score=40,
+        )
     if phase == "RETURN_ACKNOWLEDGED":
         value["journal"].update(acknowledged_at=RETURN, acknowledgement_ref="e" * 64)
     if result:
@@ -169,6 +176,7 @@ def test_routing_depends_on_saved_owner_not_external_tool_name(
         ("placement_ref", "c" * 64),
         ("feedback_status", "DRAFT"),
         ("material_version_ref", None),
+        ("material_version_ref", "a" * 64),
         ("points_possible", 50),
         ("canvas_submitted_at", "2026-12-04T21:49:55Z"),
     ],
@@ -193,6 +201,54 @@ def test_already_current_and_nonblank_are_distinct() -> None:
     assert evaluate(value)["disposition"] == "ALREADY_CURRENT_NO_SEND"
     base["score"] = 45
     assert evaluate(value)["disposition"] == "HOLD_NONBLANK_OR_CHANGED"
+
+
+@pytest.mark.parametrize("field", ["posted_at", "graded_at"])
+def test_already_current_requires_posting_and_grading_on_this_attempt(
+    field: str,
+) -> None:
+    value = packet()
+    value["google_before"].update(state="RETURNED", score=40)
+    row = value["canvas_before"]["submission"]
+    row.update(
+        score=40,
+        entered_score=40,
+        posted_at=SUBMITTED,
+        graded_at=SUBMITTED,
+        workflow_state="graded",
+    )
+    row[field] = "2026-12-03T21:50:00Z"
+    assert evaluate(value)["disposition"] == "HOLD_NONBLANK_OR_CHANGED"
+
+
+@pytest.mark.parametrize(
+    "field,changed",
+    [
+        ("canvas_origin", "https://other.example.test"),
+        ("canvas_submitted_at", GOOGLE_READ),
+        ("points_possible", 100),
+        ("material_version_ref", "a" * 64),
+        ("material_version_ref", None),
+    ],
+)
+def test_intent_must_match_the_reviewed_target(field: str, changed: Any) -> None:
+    value = packet(phase="RETURN_ACKNOWLEDGED", result=True)
+    value["journal"][field] = changed
+    with pytest.raises(InvalidPacket, match="original exact"):
+        evaluate(value)
+
+
+@pytest.mark.parametrize("owner", ["GOOGLE_ASSIGNMENTS", "CANVAS_SPEEDGRADER"])
+@pytest.mark.parametrize(
+    "field", ["intent_ref", "intent_at", "acknowledgement_ref", "acknowledged_at"]
+)
+def test_existing_action_evidence_precludes_no_intent_routing(
+    owner: str, field: str
+) -> None:
+    value = packet()
+    value["journal"][field] = INTENT if field.endswith("_at") else "d" * 64
+    value["owner_observation"]["grading_owner"] = owner
+    assert evaluate(value)["disposition"] == "RECONCILE_NO_REPLAY"
 
 
 def test_acknowledgement_and_exact_canvas_readback_both_required() -> None:
@@ -320,7 +376,9 @@ def test_cli_fails_closed_without_nofollow(
     path.write_text(json.dumps(packet()), encoding="utf-8")
     monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
     assert main([str(path)]) == 2
-    assert json.loads(capsys.readouterr().out)["disposition"] == "INVALID_INPUT_NO_ACTION"
+    assert (
+        json.loads(capsys.readouterr().out)["disposition"] == "INVALID_INPUT_NO_ACTION"
+    )
 
 
 def test_reconfigured_placement_cannot_route_around_an_uncertain_send() -> None:
