@@ -191,3 +191,26 @@ async def test_prepared_module_first_uses_private_shared_root(tmp_path, monkeypa
     finally:
         os.umask(previous)
     assert stat.S_IMODE(home.stat().st_mode) == 0o755
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", [draft.WRITER, draft.MODULE_WRITER])
+@pytest.mark.parametrize("status", ["HELD", "UNKNOWN", "UNVERIFIED", "VERIFIED_DRAFT"])
+async def test_prepared_wire_preserves_status_and_reconciliation(tool, status):
+    from unittest.mock import Mock
+
+    from canvas_mcp.core.tool_results import install_tool_result_contract
+
+    receipt = {"status": status, "reason": "Synthetic receipt", "operation_id": "fixture"}
+    obj = Mock()
+    obj.apply = AsyncMock(return_value=receipt)
+    obj.prepared_modules = {"fixture": {}}
+    obj.module_items.execute = AsyncMock(return_value=receipt)
+    mcp = FastMCP("synthetic")
+    install_tool_result_contract(mcp)
+    draft.register_draft_content_tools(mcp, obj)
+    async with Client(mcp) as client:
+        result = await client.call_tool(tool, {"key": "fixture"}, raise_on_error=False)
+        assert result.is_error == (status != "VERIFIED_DRAFT")
+        payload = json.loads(result.content[0].text)
+        assert {k: payload[k] for k in receipt} == receipt

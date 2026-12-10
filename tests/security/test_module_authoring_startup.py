@@ -113,3 +113,48 @@ def test_actual_main_wires_profile_without_live_io(monkeypatch, tmp_path, flag):
 def test_invalid_operator_course_scope(tmp_path, courses):
     with pytest.raises(ValueError):
         ModuleAuthoring(courses=courses, journal=tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_reviewed_items_round_trip_to_exact_source_and_hold_on_drift(tmp_path, monkeypatch):
+    from canvas_mcp.core.untrusted_content import fence_untrusted_inline
+    from canvas_mcp.tools import module_authoring as module
+    from canvas_mcp.tools.draft_assignments import digest
+
+    service = ModuleAuthoring(courses=frozenset({"123"}), journal=tmp_path)
+    parent = {"id": 2, "course_id": 123, "published": False}
+    item = {"id": 3, "module_id": 2, "position": 1, "title": "Reading log",
+            "type": "SubHeader", "published": False, "other": {"notes": "Teacher notes"}}
+    monkeypatch.setattr(module, "make_canvas_request", AsyncMock(return_value=parent))
+    listing = AsyncMock(return_value=[item])
+    monkeypatch.setattr(module, "fetch_all_paginated_results", listing)
+    add = AsyncMock(return_value={"status": "VERIFIED_DRAFT"})
+    edit = AsyncMock(return_value={"status": "VERIFIED_DRAFT"})
+    monkeypatch.setattr(service.items, "execute", add)
+    monkeypatch.setattr(service.items, "edit", edit)
+    mcp = FastMCP("fixture")
+    server.register_all_tools(mcp, role="educator", module_authoring=service)
+    async with Client(mcp) as client:
+        target = {"course_id": "123", "module_id": "2"}
+        inspected = await client.call_tool("inspect_module_authoring", target)
+        shown = inspected.data["expected_items"][0]
+        assert shown["title"] == fence_untrusted_inline("Reading log", "module item title")
+        assert shown["preimage_sha256"] == digest(item)
+        assert "Teacher notes" not in str(inspected)
+        operation = {**target, "operation_id": "fixture", "expected_items": [shown],
+                     "expected_parent_sha256": digest(parent), "expected_parent_published": False}
+        insert = {**operation, "position": 1, "item_type": "SubHeader", "title": "New heading"}
+        await client.call_tool("add_draft_module_item", insert)
+        assert add.await_args.kwargs["expected_items"] == [item]
+        change = {**operation, "item_id": "3", "expected_item": shown, "content": {"indent": 1}}
+        await client.call_tool("edit_draft_module_item", change)
+        assert edit.await_args.kwargs["expected_item"] == item
+        assert edit.await_args.kwargs["expected_items"] == [item]
+        listing.return_value = [{**item, "other": {"notes": "Revised notes"}}]
+        held = await client.call_tool("edit_draft_module_item", change, raise_on_error=False)
+        assert held.is_error and edit.await_count == 1
+        listing.return_value = [item]
+        tampered = {**shown, "title": "Revised display"}
+        held = await client.call_tool("add_draft_module_item",
+                                      {**insert, "expected_items": [tampered]}, raise_on_error=False)
+        assert held.is_error and add.await_count == 1
