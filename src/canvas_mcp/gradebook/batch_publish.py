@@ -470,8 +470,8 @@ class BatchPublisher:
                     )
                 affected = {c["assignment_id"] for c in plan["items"]}
                 before = await columns(self.publisher.client, course_id, affected)
-                targets = {f'{c["user_id"]}:{c["assignment_id"]}' for c in plan["items"]}
-                if not targets <= before.keys():
+                audited_targets = {f'{c["user_id"]}:{c["assignment_id"]}' for c in plan["items"]}
+                if not audited_targets <= before.keys():
                     raise GradebookError("An approved row is absent from the affected gradebook columns.")
                 preimage_id, _ = self.store.save("receipt", {
                     "kind": "EXACT_SCORE_COLUMN_PREIMAGE_V1",
