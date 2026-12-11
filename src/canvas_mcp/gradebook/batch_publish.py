@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .client import GradebookError
+from .exact_score_audit import columns, differences, validate_score_envelope
 from .model import compare_edits, digest
 from .publish import (
     COMMENT_PLAN,
@@ -30,10 +31,11 @@ BATCH_PLAN = "GRADEBOOK_REVIEWED_BATCH_V1"
 
 
 class BatchPublisher:
-    def __init__(self, publisher: Publisher) -> None:
+    def __init__(self, publisher: Publisher, *, exact_score_profile: bool = False) -> None:
         self.publisher = publisher
         self.store = publisher.store
         self.ledger = publisher.ledger
+        self.exact_score_profile = exact_score_profile
 
     @staticmethod
     def _window(approval_seconds: int) -> None:
@@ -68,6 +70,8 @@ class BatchPublisher:
             or type(manifest.get("schema_version")) is not int
             or manifest["schema_version"] != 1
             or manifest.get("channel") not in ("SCORE", "COMMENT")
+            or (self.exact_score_profile and manifest.get("exact_score_audit") is not True)
+            or (manifest.get("exact_score_audit") and manifest.get("channel") != "SCORE")
             or not isinstance(manifest.get("plan_ids"), list)
             or not isinstance(manifest.get("review_files"), list)
             or not isinstance(manifest.get("review_sha256"), list)
@@ -106,6 +110,8 @@ class BatchPublisher:
             "approval_seconds": approval_seconds,
             "held_proposals": held_proposals or [],
         }
+        if self.exact_score_profile:
+            manifest["exact_score_audit"] = True
         manifest_id, path = self.store.save("push", manifest)
         batch_id, token = self.ledger.prepare_batch(
             manifest_id, plans, approval_seconds
@@ -129,9 +135,17 @@ class BatchPublisher:
         self, course_id: str, review_id: str, approval_seconds: int = 7200
     ) -> dict[str, Any]:
         self._window(approval_seconds)
-        review, baseline, _, checked = validated_review(
+        review, baseline, original_current, checked = validated_review(
             self.store, course_id, self.publisher.client.origin, review_id
         )
+        if self.exact_score_profile:
+            receipt = self.store.load("receipt", review.get("exact_score_manifest_receipt", ""))
+            if receipt.get("kind") != "EXACT_SCORE_JSON_PREVIEW_V1":
+                raise GradebookError("Prepare a reviewed exact JSON manifest first.")
+            manifest = receipt["manifest"]
+            validate_score_envelope(manifest, receipt["digest"])
+            if compare_edits(baseline, original_current, manifest)["changes"] != checked["changes"]:
+                raise GradebookError("Review does not match its original JSON manifest.")
         original_holds = {
             (c["user_id"], c["assignment_id"]): c
             for c in checked["changes"]
@@ -172,6 +186,7 @@ class BatchPublisher:
                     course_id,
                     change["user_id"],
                     change["assignment_id"],
+                    **({"exact_score": True} if self.exact_score_profile else {}),
                 )
                 if ctx["submission"] != current["cells"].get(
                     change["user_id"] + ":" + change["assignment_id"]
@@ -294,7 +309,8 @@ class BatchPublisher:
         batch = self.ledger.batch(batch_id)
         chunks = [
             (
-                {"chunk_index": c["position"], **self.ledger.summary(c["operation_id"])}
+                {"chunk_index": c["position"], **self.ledger.summary(c["operation_id"]),
+                 **self._audit_status(c["operation_id"])}
                 if c["operation_id"]
                 else {"chunk_index": c["position"], "status": "pending"}
             )
@@ -310,6 +326,72 @@ class BatchPublisher:
             "chunks": chunks,
             "retry_writes": False,
         }
+
+    def _audit_status(self, operation_id: str) -> dict[str, Any]:
+        audit = self.ledger.exact_audit(operation_id)
+        if audit is None:
+            return {}
+        return {
+            "column_readback": audit["status"],
+            "column_receipt_id": audit["receipt_id"],
+        }
+
+    def _course_audit_key(self, course_id: str) -> str:
+        return digest([self.publisher.client.origin, course_id, "exact-score-audit"])[:32]
+
+    async def _complete_exact_audit(
+        self, course_id: str, operation_id: str, plan: dict[str, Any]
+    ) -> dict[str, Any]:
+        audit = self.ledger.exact_audit(operation_id)
+        if audit is None:
+            raise GradebookError("Exact write has no durable affected-column preimage.")
+        preimage = self.store.load("receipt", audit["preimage_id"])
+        if (preimage.get("operation_id"), preimage.get("course_key")) != (
+            operation_id, self._course_audit_key(course_id)
+        ):
+            raise GradebookError("Affected-column preimage differs from the reviewed operation.")
+        operation = self.ledger.operation(operation_id)
+        sent = {
+            f'{c["user_id"]}:{c["assignment_id"]}': c["proposed"]
+            for c, row in zip(plan["items"], operation["items"], strict=True)
+            if row["status"] in ("verified", "observed_applied")
+        }
+        unresolved = any(row["status"] in ("sending", "uncertain") for row in operation["items"])
+        after = await columns(self.publisher.client, course_id, set(preimage["assignments"]))
+        diffs = differences(preimage["before"], after, sent)
+        verified = not unresolved and not diffs
+        receipt_id, _ = self.store.save("receipt", {
+            "kind": "EXACT_SCORE_COLUMN_READBACK_V1",
+            "operation_id": operation_id,
+            "preimage_id": audit["preimage_id"],
+            "checked_at": datetime.now(UTC).isoformat(),
+            "observed_count": len(after),
+            "differences": diffs,
+            "unresolved": unresolved,
+        })
+        self.ledger.finish_exact_audit(operation_id, receipt_id, verified)
+        return {
+            **self.ledger.summary(operation_id),
+            **self._audit_status(operation_id),
+            "unexpected_differences": len(diffs),
+            "next_write_allowed": verified,
+        }
+
+    async def reconcile_exact(
+        self, course_id: str, operation_id: str
+    ) -> dict[str, Any]:
+        """Recheck original evidence and Canvas by GET only; never replay a PUT."""
+        course_key = self._course_audit_key(course_id)
+        with self.ledger.exclusive(course_key):
+            audit = self.ledger.exact_audit(operation_id)
+            if audit is None or audit["course_key"] != course_key:
+                raise GradebookError("Exact score audit does not exist for this course.")
+            if audit["status"] == "verified":
+                return {**self.ledger.summary(operation_id), **self._audit_status(operation_id)}
+            operation = self.ledger.operation(operation_id)
+            plan = self.store.load("push", operation["plan_id"])
+            await self.publisher.reconcile(course_id, operation_id)
+            return await self._complete_exact_audit(course_id, operation_id, plan)
 
     async def execute_chunk(
         self, course_id: str, batch_id: str, chunk_index: int
@@ -327,7 +409,10 @@ class BatchPublisher:
             if chunk["operation_id"]:
                 operation_id = chunk["operation_id"]
                 if self.ledger.operation(operation_id)["status"] != "prepared":
-                    return self.ledger.summary(operation_id)
+                    return {
+                        **self.ledger.summary(operation_id),
+                        **self._audit_status(operation_id),
+                    }
                 token = self.ledger.unstarted_chunk_token(
                     batch_id, manifest_id, operation_id
                 )
@@ -369,10 +454,35 @@ class BatchPublisher:
                 return await self.publisher.confirm_comment(
                     course_id, operation_id, token, authorization_check=check
                 )
-            return await self.publisher.confirm(
-                course_id,
-                operation_id,
-                token,
-                independent_targets=True,
-                authorization_check=check,
-            )
+            if manifest.get("exact_score_audit") is not True:
+                return await self.publisher.confirm(
+                    course_id,
+                    operation_id,
+                    token,
+                    independent_targets=True,
+                    authorization_check=check,
+                )
+            course_key = self._course_audit_key(course_id)
+            with self.ledger.exclusive(course_key):
+                if self.ledger.unresolved_exact_audits(course_key):
+                    raise GradebookError(
+                        "A prior exact score write needs independent readback. Reconcile first."
+                    )
+                affected = {c["assignment_id"] for c in plan["items"]}
+                before = await columns(self.publisher.client, course_id, affected)
+                audited_targets = {f'{c["user_id"]}:{c["assignment_id"]}' for c in plan["items"]}
+                if not audited_targets <= before.keys():
+                    raise GradebookError("An approved row is absent from the affected gradebook columns.")
+                preimage_id, _ = self.store.save("receipt", {
+                    "kind": "EXACT_SCORE_COLUMN_PREIMAGE_V1",
+                    "course_key": course_key,
+                    "operation_id": operation_id,
+                    "assignments": sorted(affected),
+                    "before": before,
+                })
+                self.ledger.begin_exact_audit(operation_id, course_key, preimage_id)
+                await self.publisher.confirm(
+                    course_id, operation_id, token, independent_targets=True,
+                    stop_on_uncertain=True, authorization_check=check,
+                )
+                return await self._complete_exact_audit(course_id, operation_id, plan)
