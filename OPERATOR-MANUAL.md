@@ -282,6 +282,8 @@ observation.
 
 ### Individual Canvas scores and feedback
 
+Use the [Canvas MCP reliability runbook](CANVAS-MCP-RELIABILITY.md) to diagnose transport and establish repeatable cold starts. Never use a gradebook CSV upload as a posting fallback.
+
 For Google Assignments LTI, verify the **saved grading owner** of the exact
 placement first. Canvas SpeedGrader uses the ordinary route below. A
 Google-owned placement uses the [score-only Google Return workflow](docs/google-assignments-return.md)
