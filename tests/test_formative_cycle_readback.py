@@ -1,0 +1,489 @@
+"""Fictional accepted private collector artifacts; no client, network or student work."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from zipfile import ZipFile
+
+import pytest
+
+from canvas_mcp.gradebook import formative_cycle_readback as reader
+from canvas_mcp.gradebook.model import normalize_snapshot, summary
+
+pytestmark = pytest.mark.skipif(
+    os.name != "posix",
+    reason="The private Canvas collector requires POSIX owner permissions.",
+)
+
+CYCLE = "2026-12-12-AM"
+TERM = "FALL_2026"
+NOW = datetime.fromisoformat("2026-12-12T08:07:00Z")
+CAPTURE = "20261212T080500Z"
+MIRROR = "20261212T080450Z-baadcafe"
+ORIGIN = "https://campus.example.invalid"
+
+
+def save(path: Path, value: Any) -> str:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    data = value if isinstance(value, bytes) else json.dumps(value).encode()
+    path.write_bytes(data)
+    path.chmod(0o600)
+    return hashlib.sha256(data).hexdigest()
+
+
+def fixture(
+    base: Path, *, prior: bool = False, history: bool = False
+) -> tuple[Path, str]:
+    base = base.resolve()
+    root = base / "local_gradebooks"
+    source = root / "canvas_archive/captures" / CAPTURE
+    content = root / "course_mirror" / MIRROR
+    library = root / "canvas-library"
+    update = library / "updates" / CAPTURE
+    claim: dict[str, Any] = {
+        "schema": "CANVAS_FORMATIVE_WINDOW_V1",
+        "cycle_id": CYCLE,
+        "semester": TERM,
+        "origin": ORIGIN,
+        "local_gradebooks": str(root),
+        "delta_root": str(base / "delta"),
+        "zip_root": str(base / "zip"),
+        "requested_at": "2026-12-12T08:04:02Z",
+        "attempt": 1,
+        "capture_id": CAPTURE,
+        "opens_at": "2026-08-10T00:00:00Z",
+        "closes_at": "2026-12-20T00:00:00Z",
+        "pointer_sha256": save(
+            root / "canvas_archive/LATEST.txt", f"{source}\n".encode()
+        ),
+        "courses": {},
+    }
+    manifest: dict[str, Any] = {
+        "capture_id": CAPTURE,
+        "content_snapshot": str(content),
+        "canvas_writes": 0,
+        "sheet_writes": 0,
+        "grading_calls": 0,
+        "holds": [],
+        "courses": {},
+        "started_at": "2026-12-12T08:05:00Z",
+        "finished_at": "2026-12-12T08:06:00Z",
+        "status": "COMPLETE_CANVAS_SCOPE_PROVIDER_SEPARATE",
+        "attachments": {"SAVED": 1, "REUSED": 2},
+        "unique_attachment_versions": 3,
+        "new_bytes": 3,
+    }
+    proof = {
+        k: manifest[k]
+        for k in (
+            "capture_id",
+            "content_snapshot",
+            "canvas_writes",
+            "sheet_writes",
+            "new_bytes",
+        )
+    }
+    proof.update(
+        status="VERIFIED",
+        assignment_endpoint_scope_complete=True,
+        coverage_hold_count=0,
+        attachment_outcomes=manifest["attachments"],
+        history_gaps=int(history),
+    )
+    courses = {"core": "51", "advanced": "52"}
+    checks: dict[str, Any] = {"courses": {}, "canvas_writes": 0, "sheet_writes": 0}
+    rows = []
+    pins = {}
+    mapping = {
+        "capture_id": CAPTURE,
+        "attachment_locator_states": manifest["attachments"],
+        "bundles": [
+            {"source_root": str(source), "archive_path": "submission-capture"},
+            {"source_root": str(content), "archive_path": "course-mirror"},
+        ],
+    }
+    pins["root-map.json"] = save(update / "root-map.json", mapping)
+    pins["course-mirror/manifest.json"] = save(
+        update / "course-mirror/manifest.json",
+        {"origin": ORIGIN, "id": MIRROR, "courses": courses, "status": "COMPLETE"},
+    )
+    for label, cid in courses.items():
+        directory = source / label
+        course = {"id": cid, "workflow_state": "available", "enrollment_term_id": 11}
+        enrollments = [
+            {
+                "type": "StudentEnrollment",
+                "user_id": 823,
+                "user": {"id": 823, "name": "Fictional Private"},
+                "enrollment_state": "active",
+            }
+        ]
+        assignments = [
+            {"id": "71", "course_id": cid, "published": True, "grading_type": "points"}
+        ]
+        submissions = [{"user_id": 823, "assignment_id": 71, "attempt": 1, "score": 0}]
+        save(directory / "course-verified.json", course)
+        save(directory / "sections.json", [])
+        save(directory / "active-enrollments-verified.private.json", enrollments)
+
+        pins[f"submission-capture/{label}/assignments.json"] = save(
+            directory / "assignments.json", assignments
+        )
+        rel = f"course-mirror/{label}/objects/assignments.json"
+        pins[rel] = save(update / rel, assignments)
+        snapshot = normalize_snapshot(
+            ORIGIN, course, [], enrollments, assignments, submissions
+        )
+        snapshot["fetched_at"] = "2026-12-12T08:06:10Z"
+        checks["courses"][label] = summary(snapshot)
+        manifest["courses"][label] = {
+            "assignments": 1,
+            "submission_endpoints_saved": 1,
+            "submission_records": 1,
+            "versions": 1,
+            "history_incomplete": int(history and label == "core"),
+            "provider_history_notes": 1,
+        }
+        binding = {
+            "course": label,
+            "course_id": cid,
+            "assignment_id": "71",
+            "user_id": "823",
+            "attempt": 1,
+            "source_version": "c" * 64,
+        }
+        files = []
+        for fid in ["1", "2"] if label == "core" else ["3"]:
+            payload = (fid * 3).encode()
+            loc: dict[str, Any] = {
+                "bytes": 3,
+                "sha256": hashlib.sha256(payload).hexdigest(),
+            }
+            if fid == "3":
+                path = base / "zip" / "old.zip"
+                path.parent.mkdir(mode=0o700)
+                with ZipFile(path, "w") as archive:
+                    archive.writestr("fake", payload)
+                path.chmod(0o600)
+                loc.update(
+                    kind="ZIP_MEMBER", archive_path=str(path), member_path="fake"
+                )
+            else:
+                path = source / "files/fresh" if fid == "1" else base / "delta/old"
+                if prior and fid == "2":
+                    path = source.parent / "20261211T201000Z/files/old"
+                    loc["kind"] = "LOCAL_FILE"
+                save(path, payload)
+                loc["path"] = str(path)
+            metadata = {
+                "file_id": fid,
+                "size": 3,
+                "native_suffix_sha256": "d" * 64,
+                "metadata_observations": [{"uuid": "faked"}],
+            }
+            rows.append(
+                {
+                    "state": "SAVED" if fid == "1" else "REUSED",
+                    "file_id": fid,
+                    "source_signature": reader._signature(metadata),
+                    "associations": [binding],
+                    "locator": loc,
+                }
+            )
+            files.append(metadata)
+        submissions[0]["attachments"] = [{"id": f["file_id"], "size": 3} for f in files]
+        save(directory / "submissions/71.private.json", submissions)
+        versions = [
+            {
+                "current_source_version": "c" * 64,
+                "versions": [{**binding, "attachments": files}],
+            }
+        ]
+        claim["courses"][label] = {
+            "course_id": cid,
+            "term_id": "11",
+            "gradebook_sha256": save(
+                directory / "gradebook-verified.private.json", snapshot
+            ),
+            "versions_sha256": save(
+                directory / "normalized-versions.private.json", versions
+            ),
+        }
+    save(source / "GRADEBOOK-VERIFICATION.safe.json", checks)
+    for name, data in (
+        ("ARCHIVE-READBACK.safe.json", proof),
+        ("manifest.safe.json", manifest),
+        ("attachment-index.private.json", rows),
+    ):
+        pins[f"submission-capture/{name}"] = save(source / name, data)
+    claim["intake_sha256"] = save(
+        library / "index/intake" / f"{CAPTURE}.json",
+        {
+            "contract": "CANVAS_SUBMISSION_LIBRARY_INTAKE_V1",
+            "capture_id": CAPTURE,
+            "content_capture_id": MIRROR,
+            "files": pins,
+        },
+    )
+    path = base / "claim.json"
+    return path, save(path, claim)
+
+
+def test_replay(tmp_path: Path) -> None:
+    args = fixture(tmp_path)
+    result = reader.project(*args, CYCLE, TERM, now=NOW)
+    assert [r["status"] for r in result["receipts"]] == ["VERIFIED"] * 4
+    assert reader.project(*args, CYCLE, TERM, now=NOW) == result
+    assert result["native_library"] == "UNVERIFIED"
+    assert result["private_canvas_archive"]["CORE"] == {
+        "new": 1,
+        "reused": 1,
+        "unverified": 0,
+        "history_gaps": 0,
+        "provider_notes": 1,
+    }
+    assert result["receipts"][1]["upstream_id"] == result["receipts"][0]["receipt_id"]
+
+
+def cli(path: Path, pin: str) -> list[str]:
+    return [
+        "--cycle-id",
+        CYCLE,
+        "--semester",
+        TERM,
+        "--claim",
+        str(path),
+        "--claim-sha256",
+        pin,
+    ]
+
+
+@pytest.fixture(autouse=True)
+def freeze_reader(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return NOW
+
+    monkeypatch.setattr(reader, "datetime", Clock)
+
+
+def test_cli_replay_read_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = cli(*fixture(tmp_path))
+
+    def inventory() -> dict[Path, int]:
+        return {p: p.stat().st_mtime_ns for p in tmp_path.rglob("*")}
+
+    before = inventory()
+    assert reader.main(argv) == 0
+    first = capsys.readouterr().out
+    assert reader.main(argv) == 0 and capsys.readouterr().out == first
+    assert inventory() == before
+    assert all(
+        s not in first
+        for s in ("Fictional Private", ORIGIN, str(tmp_path), CAPTURE, TERM, "823:71")
+    )
+    assert all(
+        r["verified_at_utc"] == "2026-12-12T08:07:00Z"
+        for r in json.loads(first)["receipts"]
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "stale",
+        "wrong_term",
+        "pointer",
+        "claim",
+        "incomplete",
+        "expired",
+        "future",
+        "pin",
+        "permissions",
+    ],
+)
+def test_shared_hold(
+    tmp_path: Path, case: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, pin = fixture(tmp_path)
+    data = json.loads(path.read_bytes())
+    pointer = tmp_path / "local_gradebooks/canvas_archive/LATEST.txt"
+    if case == "stale":
+        data.update(cycle_id="2026-12-12-PM", requested_at="2026-12-12T20:00:00Z")
+    if case == "wrong_term":
+        data.update(semester="SPRING_2027")
+    if case == "pointer":
+        save(pointer, b"another\n")
+    if case == "claim":
+        data.update(origin="https://different.example.invalid")
+    if case == "incomplete":
+        data["courses"].pop("advanced")
+    if case == "expired":
+        data.update(closes_at="2026-12-11T20:00:00Z")
+    if case == "future":
+        data.update(requested_at="2026-12-12T08:20:00Z")
+    pin = save(path, data)
+    if case == "pin":
+        pin = "0" * 64
+    if case == "permissions":
+        path.chmod(0o644)
+    args = cli(path, pin)
+    if case == "stale":
+        args[1] = data["cycle_id"]
+    assert reader.main(args) == 2
+    out = capsys.readouterr()
+    assert (
+        not out.err
+        and json.loads(out.out)["receipts"] == []
+        and str(path) not in out.out
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "zip",
+        "changed",
+        "missing",
+        "symlink",
+        "stale_attempt",
+        "wrong_source",
+        "metadata",
+    ],
+)
+def test_isolate_bad_original(tmp_path: Path, case: str) -> None:
+    path, pin = fixture(tmp_path)
+    old = tmp_path / "delta/old"
+    source = tmp_path / "local_gradebooks/canvas_archive/captures" / CAPTURE / "core"
+    if case == "zip":
+        with ZipFile(tmp_path / "zip/old.zip", "w") as archive:
+            archive.writestr("fake", b"444")
+    elif case == "changed":
+        old.write_bytes(b"abc")
+    elif case == "symlink":
+        old.rename(tmp_path / "outside")
+        old.symlink_to(tmp_path / "outside")
+    elif case == "missing":
+        old.rename(tmp_path / "moved")
+    else:
+        v = source / "normalized-versions.private.json"
+        rows = json.loads(v.read_bytes())
+        item = rows[0]["versions"][0]
+        if case == "stale_attempt":
+            item["attempt"] = 2
+        if case == "wrong_source":
+            item["source_version"] = "f" * 64
+            rows[0]["current_source_version"] = "f" * 64
+        if case == "metadata":
+            item["attachments"][0]["metadata_observations"][0]["uuid"] = "changed"
+        claim = json.loads(path.read_bytes())
+        claim["courses"]["core"]["versions_sha256"] = save(v, rows)
+        pin = save(path, claim)
+    result = reader.project(path, pin, CYCLE, TERM, now=NOW)
+    held = [r for r in result["receipts"] if r["status"] == "HELD"]
+    assert len(held) == 1 and held[0]["stage"] == "ARCHIVE"
+    assert held[0]["verified_at_utc"] is None and held[0]["receipt_id"] is None
+    assert held[0]["scope"] == ("ADVANCED" if case == "zip" else "CORE")
+    if case in {"missing", "symlink", "changed"}:
+        assert held[0]["count"] == 1 and held[0]["total"] == 2
+        assert result["private_canvas_archive"]["CORE"]["unverified"] == 1
+
+
+@pytest.mark.parametrize(
+    "case", ["term", "gradebook", "missing_endpoint", "score", "roster"]
+)
+def test_course_hold(tmp_path: Path, case: str) -> None:
+    args = fixture(tmp_path)
+    folder = tmp_path / "local_gradebooks/canvas_archive/captures" / CAPTURE / "core"
+    if case == "gradebook":
+        save(folder / "gradebook-verified.private.json", {})
+    if case == "term":
+        save(
+            folder / "course-verified.json",
+            {"id": "51", "workflow_state": "available", "enrollment_term_id": 12},
+        )
+    if case == "missing_endpoint":
+        (folder / "submissions/71.private.json").rename(folder / "old")
+    if case == "score":
+        save(
+            folder / "submissions/71.private.json",
+            [{"user_id": 823, "assignment_id": 71, "attempt": 1, "score": 20}],
+        )
+    if case == "roster":
+        save(folder / "active-enrollments-verified.private.json", [])
+    result = reader.project(*args, CYCLE, TERM, now=NOW)
+    assert [r["status"] for r in result["receipts"]] == [
+        "HELD",
+        "HELD",
+        "VERIFIED",
+        "VERIFIED",
+    ]
+
+
+def test_pointer_race(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    args = fixture(tmp_path)
+    original = reader._archive
+
+    def changed(*values: Any) -> dict[str, Any]:
+        result = original(*values)
+        save(tmp_path / "local_gradebooks/canvas_archive/LATEST.txt", b"changed\n")
+        return result
+
+    monkeypatch.setattr(reader, "_archive", changed)
+    with pytest.raises(ValueError):
+        reader.project(*args, CYCLE, TERM, now=NOW)
+
+
+@pytest.mark.parametrize(
+    ("utc", "expected"),
+    [
+        ("2026-03-08T06:59:59Z", "2026-03-07-PM"),
+        ("2026-03-08T07:00:00Z", "2026-03-08-AM"),
+        ("2026-11-01T05:01:00Z", "2026-10-31-PM"),
+        ("2026-11-01T06:01:00Z", "2026-10-31-PM"),
+        ("2026-12-12T20:00:00Z", "2026-12-12-PM"),
+    ],
+)
+def test_eastern_slots(utc: str, expected: str) -> None:
+    assert reader.slot(reader.instant(utc)) == expected
+
+
+def test_older_capture_payload_allowed_only_for_current_index(tmp_path: Path) -> None:
+    args = fixture(tmp_path, prior=True)
+    reported = reader.project(*args, CYCLE, TERM, now=NOW)
+    assert reported["private_canvas_archive"]["CORE"]["reused"] == 1
+    assert reported["receipts"][1]["status"] == "VERIFIED"
+    save(
+        tmp_path
+        / "local_gradebooks/canvas_archive/captures/20261211T201000Z/files/old",
+        b"New",
+    )
+    held = reader.project(*args, CYCLE, TERM, now=NOW)
+    assert held["receipts"][1]["status"] == "HELD"
+    assert held["receipts"][0] == reported["receipts"][0]
+
+
+def test_nonprovider_history_holds_archive_not_gradebook(tmp_path: Path) -> None:
+    reported = reader.project(*fixture(tmp_path, history=True), CYCLE, TERM, now=NOW)
+    assert [r["reason"] for r in reported["receipts"]] == [
+        None,
+        "CANVAS_HISTORY_GAP",
+        None,
+        None,
+    ]
+
+
+if __name__ == "__main__":
+    # Cross-repo rehearsal: materialize only aggregate JSON on stdout.
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory() as scratch:
+        print(json.dumps(reader.project(*fixture(Path(scratch)), CYCLE, TERM, now=NOW)))

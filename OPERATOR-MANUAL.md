@@ -384,6 +384,10 @@ integrity. The operator's private registration identifies the installed
 checkout. The [submission library guide](docs/grass-workflow-integration.md#retained-canvas-submission-library)
 covers retained-file lookup and provider-only gaps.
 
+For a read-only 12HRsdmGrAss rehearsal, the [cycle readback
+adapter](docs/formative-cycle-readback.md) checks an independently pinned
+accepted capture. It does not start the collector or install a schedule.
+
 ### Download course materials
 
 The content mirror works without a conversational client:
