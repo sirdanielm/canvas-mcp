@@ -63,7 +63,42 @@ class Ledger:
                     plan_id TEXT NOT NULL, operation_id TEXT,
                     PRIMARY KEY(batch_id, position)
                 );
+                CREATE TABLE IF NOT EXISTS exact_score_audits (
+                    operation_id TEXT PRIMARY KEY, course_key TEXT NOT NULL,
+                    preimage_id TEXT NOT NULL, receipt_id TEXT, status TEXT NOT NULL
+                );
             """)
+
+    def exact_audit(self, operation_id: str) -> dict[str, Any] | None:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT * FROM exact_score_audits WHERE operation_id=?", (operation_id,)
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def unresolved_exact_audits(self, course_key: str) -> list[str]:
+        with self.connect() as db:
+            return [
+                row[0] for row in db.execute(
+                    "SELECT operation_id FROM exact_score_audits "
+                    "WHERE course_key=? AND status!='verified' ORDER BY operation_id",
+                    (course_key,),
+                )
+            ]
+
+    def begin_exact_audit(self, operation_id: str, course_key: str, preimage_id: str) -> None:
+        with self.connect() as db:
+            db.execute(
+                "INSERT INTO exact_score_audits VALUES (?, ?, ?, NULL, 'pending_readback')",
+                (operation_id, course_key, preimage_id),
+            )
+
+    def finish_exact_audit(self, operation_id: str, receipt_id: str, verified: bool) -> None:
+        with self.connect() as db:
+            db.execute(
+                "UPDATE exact_score_audits SET receipt_id=?, status=? WHERE operation_id=?",
+                (receipt_id, "verified" if verified else "held", operation_id),
+            )
 
     @contextmanager
     def exclusive(self, operation_id: str) -> Iterator[None]:
