@@ -19,7 +19,7 @@ from canvas_mcp.gradebook.store import Store
 pytest_plugins = ("test_gradebook", "test_gradebook_publish")
 
 
-def make_system(tmp_path, snapshot, size=2, proposals=None):
+def make_system(tmp_path, snapshot, size=2, proposals=None, *, exact=False):
     snapshot = copy.deepcopy(snapshot)
     snapshot["course_workflow_state"] = "available"
     snapshot["students"] = [
@@ -48,9 +48,12 @@ def make_system(tmp_path, snapshot, size=2, proposals=None):
         "moderated_grading": False,
         "anonymous_grading": False,
         "group_category_id": None,
+        "submission_types": ["on_paper"],
     }
 
     def handler(request):
+        if request.url.path.endswith("/submissions"):
+            return httpx.Response(200, json=list(raws.values()))
         if "/submissions/" in request.url.path:
             uid = request.url.path.rsplit("/", 1)[1]
             if request.method == "PUT":
@@ -93,9 +96,15 @@ def make_system(tmp_path, snapshot, size=2, proposals=None):
         ],
     }
     review = compare_edits(snapshot, snapshot, envelope)
+    if exact:
+        receipt_id, _ = store.save("receipt", {
+            "kind": "EXACT_SCORE_JSON_PREVIEW_V1", "manifest": envelope,
+            "digest": digest(envelope),
+        })
+        review["exact_score_manifest_receipt"] = receipt_id
     review_id, _ = store.save("review", review)
     publisher = Publisher(client, store, Ledger(tmp_path))
-    return BatchPublisher(publisher), state, raws, review_id
+    return BatchPublisher(publisher, exact_score_profile=exact), state, raws, review_id
 
 
 async def approved(batches, review_id):
@@ -484,4 +493,64 @@ async def test_batch_write_tools_and_channels_follow_operator_enablement(
                 )
             ).data
             assert ("error" not in result) is enable_push
+    assert state["puts"] == []
+
+
+@pytest.mark.parametrize("change", ["score", "excused", "membership"])
+async def test_exact_profile_detects_collateral_and_freezes_follow_on(
+    tmp_path, snapshot, change,
+):
+    batches, state, others, review_id = make_system(tmp_path, snapshot, 26, exact=True)
+    preview = await approved(batches, review_id)
+
+    def collateral():
+        if change == "membership":
+            others.pop("126", None)
+        else:
+            others["126"][change] = False if change == "excused" else 0
+            if change == "excused":
+                others["126"]["excused"] = True
+
+    state["after_put"] = collateral
+    first = await batches.execute_chunk("12", preview["batch_id"], 0)
+    assert first["counts"] == {"verified": 25}
+    assert first["column_readback"] == "held"
+    assert first["unexpected_differences"] == 1
+    with pytest.raises(GradebookError, match="prior exact score write"):
+        await batches.execute_chunk("12", preview["batch_id"], 1)
+    assert len(state["puts"]) == 25
+    again = await batches.execute_chunk("12", preview["batch_id"], 0)
+    assert again["column_receipt_id"] == first["column_receipt_id"]
+    assert len(state["puts"]) == 25
+
+
+async def test_exact_profile_stops_in_chunk_on_unknown_and_reconciles_get_only(tmp_path, snapshot):
+    batches, state, raws, review_id = make_system(tmp_path, snapshot, 26, exact=True)
+    preview = await approved(batches, review_id)
+    state["behaviors"]["101"] = "uncertain"
+    first = await batches.execute_chunk("12", preview["batch_id"], 0)
+    assert first["counts"] == {"uncertain": 1, "not_sent": 24}
+    assert first["column_readback"] == "held" and first["next_write_allowed"] is False
+    assert state["puts"] == ["101"]
+    with pytest.raises(GradebookError, match="prior exact score write"):
+        await batches.execute_chunk("12", preview["batch_id"], 1)
+    no_change = await batches.reconcile_exact("12", first["operation_id"])
+    assert no_change["column_readback"] == "held" and state["puts"] == ["101"]
+    # Model an original PUT that settled remotely after the timeout.
+    raws["101"].update(score=20.0, grade="20")
+    reconciled = await batches.reconcile_exact("12", first["operation_id"])
+    assert reconciled["counts"] == {"observed_applied": 1, "not_sent": 24}
+    assert reconciled["column_readback"] == "verified" and state["puts"] == ["101"]
+    limited = await batches.execute_chunk("12", preview["batch_id"], 1)
+    assert limited["counts"] == {"verified": 1} and state["puts"] == ["101", "126"]
+    # Earlier not-sent rows remain terminal rather than being replayed.
+    assert (await batches.execute_chunk("12", preview["batch_id"], 0))["column_readback"] == "verified"
+    assert state["puts"] == ["101", "126"]
+
+
+async def test_exact_profile_has_no_legacy_spreadsheet_review_entry(tmp_path, snapshot):
+    batches, state, _, review_id = make_system(tmp_path, snapshot)
+    strict = BatchPublisher(batches.publisher, exact_score_profile=True)
+    with pytest.raises(GradebookError):
+        await strict.prepare_scores("12", review_id)
     assert state["puts"] == []
