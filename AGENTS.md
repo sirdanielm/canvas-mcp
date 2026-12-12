@@ -17,6 +17,7 @@
 | Send or verify one Canvas score or feedback comment | Use the configured `canvas-writer` and [individual score and feedback procedure](OPERATOR-MANUAL.md#individual-canvas-scores-and-feedback). The installed `canvas-grade-feedback` skill also covers posted paper work. |
 | Refresh the Chemistry Sheet mirror | Request one refresh on `canvas-gradebook-get` and follow its request ID through final verification. See [gradebook refresh](OPERATOR-MANUAL.md#5-refresh-the-local-gradebook-without-overwriting-edit). |
 | Download Canvas submission attachments | Run the installed [private submission archive](OPERATOR-MANUAL.md#download-submission-files). Its status tool reads the accepted capture. |
+| Qualify the Dottie-to-Canvas connection or handle a posting failure | [Canvas MCP reliability runbook](CANVAS-MCP-RELIABILITY.md). Read first; never use a gradebook CSV upload. |
 | Use general Canvas tools | [Tool usage](docs/agent-usage.md), [tool catalog](tools/README.md), or the selected skill |
 | Create/edit curriculum drafts | [Authoring workflow](docs/sdm-canvas-authoring-workflow.md) |
 | Refresh/review/publish grades | [Gradebook workflow](docs/sdm-gradebook-workflow.md); [worker recovery](docs/sdm-gradebook-worker.md) only when needed |
