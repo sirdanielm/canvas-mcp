@@ -25,6 +25,9 @@ MASK_SCOPE = "grass.mask.scope.v1"
 REVIEW = "grass.mask.release.v1"
 ID = re.compile(r"[1-9][0-9]{0,19}\Z", re.ASCII)
 SHA = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
+SHARED_TIME = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", re.ASCII
+)
 BASENAME = re.compile(r"[0-9a-f]{32}\.(?:bin|png)\Z", re.ASCII)
 BINDING = (
     "course_id",
@@ -38,6 +41,8 @@ TARGETS = {"blind_read": {"astra", "gemini"}, "cloud_shadow": {"shadow-job"}}
 IMMUTABLE_RASTER = {"image/png"}
 MAX_METADATA = 1024 * 1024
 MAX_IMAGE = 32 * 1024 * 1024
+MAX_CLONE = 10 * 1024 * 1024
+MAX_CLONE_BUNDLE = 48 * 1024 * 1024
 MAX_ATTEMPT_BYTES = 128 * 1024 * 1024
 MAX_PIXELS = 16_000_000
 
@@ -127,9 +132,9 @@ def read_private(path: Path, maximum: int) -> bytes:
         os.close(pfd)
 
 
-def pinned(path: Path, expected: str) -> Any:
+def pinned(path: Path, expected: str, maximum: int = MAX_METADATA) -> Any:
     need(sha_ok(expected), "OWNER_PIN_REQUIRED")
-    data = read_private(path, MAX_METADATA)
+    data = read_private(path, maximum)
     need(hmac.compare_digest(digest(data), expected), "OWNER_PIN_MISMATCH")
     return json.loads(data, object_pairs_hook=unique_pairs)
 
@@ -329,9 +334,14 @@ def check_review(
         "INDEPENDENT_MASK_REVIEW_MISMATCH",
     )
     need(
-        parse_time(receipt["reviewed_at_utc"])
-        <= now
-        < parse_time(verified["expires_at_utc"]),
+        matches(receipt["reviewed_at_utc"], SHARED_TIME)
+        and matches(verified["expires_at_utc"], SHARED_TIME),
+        "MASK_PROOF_TIME_HELD",
+    )
+    reviewed = parse_time(receipt["reviewed_at_utc"])
+    expires = parse_time(verified["expires_at_utc"])
+    need(
+        reviewed <= now < expires <= reviewed + timedelta(days=7),
         "MASK_PROOF_TIME_HELD",
     )
     pages = receipt["pages"]
@@ -384,6 +394,7 @@ def qualify(
     seen: set[str] = set()
     paths: set[Path] = set()
     total = 0
+    clone_total = 0
     for x in attachments:
         attachment = obj(
             x,
@@ -438,14 +449,16 @@ def qualify(
             if kind == b"IDAT":
                 saw_data = saw_data or bool(payload)
         need(saw_data, "ORIGINAL_MULTIFRAME_OR_STRUCTURE_HELD")
-        clone = read_private(clone_path, MAX_IMAGE)
+        clone = read_private(clone_path, MAX_CLONE)
         total += len(clone)
+        clone_total += len(clone)
         need(
-            total <= MAX_ATTEMPT_BYTES and digest(clone) != expected_file["sha256"],
-            "DERIVATIVE_MUST_BE_SEPARATE",
+            total <= MAX_ATTEMPT_BYTES and clone_total <= MAX_CLONE_BUNDLE,
+            "LOCAL_BYTE_LIMIT",
         )
-        scope = pinned(scope_path, attachment["scope_sha256"])
-        r = pinned(review_path, attachment["review_sha256"])
+        need(digest(clone) != expected_file["sha256"], "DERIVATIVE_MUST_BE_SEPARATE")
+        scope = pinned(scope_path, attachment["scope_sha256"], 65536)
+        r = pinned(review_path, attachment["review_sha256"], 65536)
         check_review(
             r,
             scope,

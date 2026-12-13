@@ -47,6 +47,10 @@ def png(pixel: bytes, extra: bytes = b"", tail: bytes = b"") -> bytes:
     )
 
 
+def utc_string(x: datetime) -> str:
+    return x.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def save(path: Path, data: bytes) -> str:
     path.write_bytes(data)
     path.chmod(0o600)
@@ -113,12 +117,12 @@ class Fixture:
             "schema": MASK_SCOPE,
             **fields,
             "page_count": 1,
-            "expires_at_utc": (self.now + timedelta(hours=1)).isoformat(),
+            "expires_at_utc": utc_string(self.now + timedelta(hours=1)),
         }
         self.review = {
             "schema": REVIEW,
             **fields,
-            "reviewed_at_utc": (self.now - timedelta(minutes=1)).isoformat(),
+            "reviewed_at_utc": utc_string(self.now - timedelta(minutes=1)),
             "review_kind": "INDEPENDENT_ALL_PAGE",
             "pages": [
                 {
@@ -305,11 +309,11 @@ def test_exact_review_pins_purpose_time_and_no_symlink_or_hardlink(tmp_path):
     with pytest.raises(MaskHold, match="FRESH_CANVAS_GET_REQUIRED"):
         f.run()
     f.current["observed_at"] = (f.now - timedelta(minutes=1)).isoformat()
-    f.scope["expires_at_utc"] = f.now.isoformat()
+    f.scope["expires_at_utc"] = utc_string(f.now)
     f.reseal()
     with pytest.raises(MaskHold, match="MASK_PROOF_TIME_HELD"):
         f.run()
-    f.scope["expires_at_utc"] = (f.now + timedelta(minutes=1)).isoformat()
+    f.scope["expires_at_utc"] = utc_string(f.now + timedelta(minutes=1))
     f.reseal()
     f.clone_path.unlink()
     f.clone_path.symlink_to(f.raw_path)
@@ -374,3 +378,11 @@ def test_raw_animated_or_composite_source_can_never_use_one_page_review(tmp_path
         f.claim["attempt_binding_sha256"] = digest(canonical(current))
         with pytest.raises(MaskHold, match="ORIGINAL_MULTIFRAME_OR_STRUCTURE_HELD"):
             f.run()
+
+
+def test_shared_scope_review_lease_limited_to_seven_days(tmp_path):
+    f = Fixture(tmp_path)
+    f.scope["expires_at_utc"] = utc_string(f.now + timedelta(days=8))
+    f.reseal()
+    with pytest.raises(MaskHold, match="MASK_PROOF_TIME_HELD"):
+        f.run()
