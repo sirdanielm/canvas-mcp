@@ -13,6 +13,8 @@ import os
 import re
 import stat
 from collections import Counter, defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any, BinaryIO
@@ -61,18 +63,22 @@ def slot(stamp: datetime) -> str:
     )
 
 
-def private_file(path: Path) -> BinaryIO:
+@contextmanager
+def private_file(path: Path) -> Iterator[BinaryIO]:
     require(path.is_absolute() and path.resolve(strict=True) == path)
-    stream = os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb")
-    info = os.fstat(stream.fileno())
-    if not (
-        stat.S_ISREG(info.st_mode)
-        and info.st_uid == os.getuid()
-        and not info.st_mode & 0o077
-    ):
-        stream.close()
-        raise ValueError("Private regular file required")
-    return stream
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            info = os.fstat(fd)
+            if not (
+                stat.S_ISREG(info.st_mode)
+                and info.st_uid == os.getuid()
+                and not info.st_mode & 0o077
+            ):
+                raise ValueError("Private regular file required")
+            yield stream
+    finally:
+        os.close(fd)
 
 
 def read(path: Path, pin: str | None = None, limit: int = LIMIT) -> bytes:
@@ -562,7 +568,8 @@ def project(
                     source, claim, manifest, label, aids, submissions, index
                 )
             except INVALID:
-                pass
+                # Hold only this archive when independent gradebook checks passed.
+                issues = None
         deltas[label.upper()] = issues
         upstream = None
         details = [

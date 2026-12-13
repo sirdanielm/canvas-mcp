@@ -234,6 +234,28 @@ def fixture(
     return path, save(path, claim)
 
 
+def test_stat_failure_closes_private_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, _ = fixture(tmp_path)
+    streams: list[Any] = []
+    fdopen = os.fdopen
+
+    def remember(*args: Any, **kwargs: Any) -> Any:
+        stream = fdopen(*args, **kwargs)
+        streams.append(stream)
+        return stream
+
+    def fail_stat(fd: int) -> None:
+        raise OSError("simulated inspection failure")
+
+    monkeypatch.setattr(os, "fdopen", remember)
+    monkeypatch.setattr(os, "fstat", fail_stat)
+    with pytest.raises(OSError, match="simulated inspection failure"):
+        reader.read(path)
+    assert len(streams) == 1 and streams[0].closed
+
+
 def test_replay(tmp_path: Path) -> None:
     args = fixture(tmp_path)
     result = reader.project(*args, CYCLE, TERM, now=NOW)
