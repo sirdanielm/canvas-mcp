@@ -7,6 +7,7 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from zipfile import ZipFile
 
@@ -249,8 +250,11 @@ def test_stat_failure_closes_private_file(
     def fail_stat(fd: int) -> None:
         raise OSError("simulated inspection failure")
 
-    monkeypatch.setattr(os, "fdopen", remember)
-    monkeypatch.setattr(os, "fstat", fail_stat)
+    # Isolate the failure from pytest's own file descriptors and capture streams.
+    probe = SimpleNamespace(**vars(os))
+    probe.fdopen = remember
+    probe.fstat = fail_stat
+    monkeypatch.setattr(reader, "os", probe)
     with pytest.raises(OSError, match="simulated inspection failure"):
         reader.read(path)
     assert len(streams) == 1 and streams[0].closed
