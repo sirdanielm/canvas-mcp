@@ -88,6 +88,7 @@ def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def read_private(path: Path, maximum: int) -> bytes:
+    need(os.name == "posix", "UNSUPPORTED_PRIVATE_FILESYSTEM")
     need(
         path.is_absolute() and path.resolve() == path and not path.is_symlink(),
         "PRIVATE_FILE_REQUIRED",

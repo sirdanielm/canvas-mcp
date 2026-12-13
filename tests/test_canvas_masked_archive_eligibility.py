@@ -11,9 +11,11 @@ import sys
 import zlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from canvas_mcp.gradebook import canvas_masked_archive_eligibility as eligibility
 from canvas_mcp.gradebook.canvas_masked_archive_eligibility import (
     CAPTURE,
     CLAIM,
@@ -26,6 +28,19 @@ from canvas_mcp.gradebook.canvas_masked_archive_eligibility import (
     png_geometry,
     qualify,
 )
+
+requires_posix = pytest.mark.skipif(
+    os.name != "posix", reason="Private archive access requires POSIX owner checks."
+)
+
+
+def test_non_posix_private_files_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.name == "posix":
+        monkeypatch.setattr(eligibility, "os", SimpleNamespace(name="nt"))
+    with pytest.raises(MaskHold, match="UNSUPPORTED_PRIVATE_FILESYSTEM"):
+        eligibility.read_private(tmp_path / "unavailable", 10)
 
 
 def chunk(kind: bytes, payload: bytes) -> bytes:
@@ -157,6 +172,7 @@ class Fixture:
         return qualify(self.current, self.claim, self.root, self.now, purpose, target)
 
 
+@requires_posix
 def test_qualifies_separate_verified_pixels_without_emitting_identifiers(tmp_path):
     f = Fixture(tmp_path)
     assert f.run() == {
@@ -197,6 +213,7 @@ def test_multi_attachment_set_must_be_fully_bound_reviewed(tmp_path):
         f.run()
 
 
+@requires_posix
 def test_two_exact_current_attachments_and_one_changed_source(tmp_path):
     f = Fixture(tmp_path)
     second = png(b"\x22\x22\x22", chunk(b"tEXt", b"Note\x00FICTION-2"))
@@ -241,6 +258,7 @@ def test_two_exact_current_attachments_and_one_changed_source(tmp_path):
         f.run()
 
 
+@requires_posix
 def test_review_shape_cannot_smuggle_notes_comments_or_canvas_location(tmp_path):
     f = Fixture(tmp_path)
     for key in ("comments", "filename", "url", "body"):
@@ -279,6 +297,7 @@ def test_unsupported_source_stays_in_private_quarantine(tmp_path, mime):
         f.run()
 
 
+@requires_posix
 @pytest.mark.parametrize("field", ["header_clear", "body_clear", "flattened"])
 def test_full_image_review_all_required(tmp_path, field):
     f = Fixture(tmp_path)
@@ -301,6 +320,7 @@ def test_opaque_clean_png_has_no_ancillary_metadata_extra_data_or_compression_ta
             png_geometry(content)
 
 
+@requires_posix
 def test_exact_review_pins_purpose_time_and_no_symlink_or_hardlink(tmp_path):
     f = Fixture(tmp_path)
     with pytest.raises(MaskHold, match="CANVAS_MASK_SCOPE_CHANGED"):
@@ -325,6 +345,7 @@ def test_exact_review_pins_purpose_time_and_no_symlink_or_hardlink(tmp_path):
         f.run()
 
 
+@requires_posix
 def test_changed_clone_or_reviewer_bytes_denied_and_cli_safe(tmp_path):
     f = Fixture(tmp_path)
     pinned_current = f.root / "current.json"
@@ -367,6 +388,7 @@ def test_changed_clone_or_reviewer_bytes_denied_and_cli_safe(tmp_path):
     )
 
 
+@requires_posix
 def test_raw_animated_or_composite_source_can_never_use_one_page_review(tmp_path):
     f = Fixture(tmp_path)
     for raw in (
@@ -380,6 +402,7 @@ def test_raw_animated_or_composite_source_can_never_use_one_page_review(tmp_path
             f.run()
 
 
+@requires_posix
 def test_shared_scope_review_lease_limited_to_seven_days(tmp_path):
     f = Fixture(tmp_path)
     f.scope["expires_at_utc"] = utc_string(f.now + timedelta(days=8))
