@@ -29,6 +29,7 @@ from .formative_posting import (
 )
 
 CONTRACT = "GOOGLE_ASSIGNMENTS_RETURN_V1"
+SCORE_ONLY = "GOOGLE_ASSIGNMENTS_RETURN_SCORE_ONLY"
 GUARDED = (
     "assignment_visible",
     "custom_grade_status_id",
@@ -181,6 +182,15 @@ def evaluate(packet: dict[str, Any]) -> dict[str, str]:
         )
     ):
         return _result("RECONCILE_NO_REPLAY", provider="CONFLICTING_JOURNAL")
+    # Feedback releases have their own authorization. The score-only checker
+    # must not turn a future/foreign feedback intent into a grade preview.
+    if packet.get("requested_action", SCORE_ONLY) != SCORE_ONLY:
+        return _result(
+            "HOLD_UNSUPPORTED_RELEASE_ACTION"
+            if no_prior_intent
+            else "RECONCILE_NO_REPLAY",
+            provider="SEPARATE_FEEDBACK_REVIEW_REQUIRED",
+        )
     owner_hold = (
         _result("HOLD_GRADING_OWNER")
         if no_prior_intent
@@ -262,7 +272,7 @@ def evaluate(packet: dict[str, Any]) -> dict[str, str]:
         or journal.get("placement_ref") != placement
         or not _ref(journal.get("intent_ref"))
         or not _ref(journal.get("approval_ref"))
-        or journal.get("channel") != "GOOGLE_ASSIGNMENTS_RETURN_SCORE_ONLY"
+        or journal.get("channel") != SCORE_ONLY
         or _points(journal.get("score")) != score
         or started is None
         or started < max(before_at, owner_at)
