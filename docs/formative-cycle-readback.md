@@ -48,6 +48,14 @@ on assignment, user, attempt, source version, attachment ID, metadata signature
 and size and the file still hashes correctly. Reopening a receipt later does
 not change its cycle, authorize a stale claim or bypass a closed term.
 
+For each current submission, the saved GET must agree with the normalized
+submission ID, attempt, type, timestamp and exact attachments. Matching file
+ID and length alone cannot qualify a replacement. The normalized filename
+hash and one complete metadata observation must also match. Equivalent time
+offsets and rotated signed URLs are harmless. If Canvas supplies a SHA-256,
+the indexed bytes must match it. A conflict holds that course's archive
+while preserving its verified gradebook and the other course's results.
+
 ## Read the result
 
 - `receipts` contains per-course `12HRsdmGrAss.v1` envelopes. A verified
@@ -81,8 +89,21 @@ elapsed local hash time against actual collector evidence before cutover.
 To exercise the CLI, replay, component holds and time boundaries without any
 operator credentials, use `.venv/bin/python -m pytest -q tests/test_formative_cycle_readback.py`.
 
-For a joined rehearsal, `.venv/bin/python tests/test_formative_cycle_readback.py`
-emits four fictional aggregate receipts to stdout. Paths and student-shaped
-fixture rows stay in an ephemeral directory. Feed the same output to the
-controller twice to exercise deduplication; running the generator again
-creates a new temporary owner and therefore different receipt IDs.
+## Rehearse the two-course handoff
+
+Run `.venv/bin/python tests/test_formative_cycle_readback.py` from the repo
+root with the development package and pytest available. It emits four
+fictional aggregate receipts to stdout. No collector or credentials are used.
+Choose one case per invocation.
+
+| Option | Expected result |
+|---|---|
+| `--case complete` (default) | Both gradebooks and both archives verify. |
+| `--case core-replaced` | A replacement with unchanged file ID and size holds only the Core archive. |
+| `--case advanced-missing` | An unavailable ZIP holds only the Advanced archive. |
+
+Paths and student-shaped fixture rows stay in an ephemeral directory. Feed
+the same output to the controller twice to exercise lost acknowledgement
+and deduplication. Running the generator again creates a new temporary
+owner and therefore different receipt IDs. Read each envelope's status.
+The fixture generator exits successfully even when it simulates a hold.

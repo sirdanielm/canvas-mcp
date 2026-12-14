@@ -8,7 +8,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 from zipfile import ZipFile
 
 import pytest
@@ -38,7 +38,7 @@ def save(path: Path, value: Any) -> str:
 
 
 def fixture(
-    base: Path, *, prior: bool = False, history: bool = False
+    base: Path, *, prior: bool = False, history: bool = False, wrong_hash: bool = False
 ) -> tuple[Path, str]:
     base = base.resolve()
     root = base / "local_gradebooks"
@@ -127,7 +127,18 @@ def fixture(
         assignments = [
             {"id": "71", "course_id": cid, "published": True, "grading_type": "points"}
         ]
-        submissions = [{"user_id": 823, "assignment_id": 71, "attempt": 1, "score": 0}]
+        submissions: list[dict[str, Any]] = [
+            {
+                "id": 701,
+                "user_id": 823,
+                "assignment_id": 71,
+                "attempt": 1,
+                "submission_type": "online_upload",
+                "submitted_at": "2026-12-12T07:09:00Z",
+                "score": 0,
+                "attachments": [],
+            }
+        ]
         save(directory / "course-verified.json", course)
         save(directory / "sections.json", [])
         save(directory / "active-enrollments-verified.private.json", enrollments)
@@ -181,11 +192,32 @@ def fixture(
                     loc["kind"] = "LOCAL_FILE"
                 save(path, payload)
                 loc["path"] = str(path)
+            payload_sha = "a" * 64 if wrong_hash and fid == "2" else loc["sha256"]
+            submissions[0]["attachments"].append(
+                {
+                    "id": int(fid),
+                    "display_name": f"example:{fid}.pdf",
+                    "size": 3,
+                    "uuid": "faked",
+                    "content-type": "application/pdf",
+                    "updated_at": "2026-12-12T02:08:00-05:00",
+                    "sha256": payload_sha,
+                }
+            )
             metadata = {
                 "file_id": fid,
                 "size": 3,
-                "native_suffix_sha256": "d" * 64,
-                "metadata_observations": [{"uuid": "faked"}],
+                "native_suffix_sha256": hashlib.sha256(
+                    f"example_{fid}.pdf".encode()
+                ).hexdigest(),
+                "metadata_observations": [
+                    {
+                        "uuid": "faked",
+                        "content_type": "application/pdf",
+                        "updated_at": "2026-12-12T07:08:00+00:00",
+                        "server_checksums": {"sha256": payload_sha},
+                    }
+                ],
             }
             rows.append(
                 {
@@ -197,12 +229,19 @@ def fixture(
                 }
             )
             files.append(metadata)
-        submissions[0]["attachments"] = [{"id": f["file_id"], "size": 3} for f in files]
         save(directory / "submissions/71.private.json", submissions)
         versions = [
             {
                 "current_source_version": "c" * 64,
-                "versions": [{**binding, "attachments": files}],
+                "versions": [
+                    {
+                        **binding,
+                        "submission_id": 701,
+                        "submission_type": "online_upload",
+                        "submitted_at": "2026-12-12T07:09:00+00:00",
+                        "attachments": files,
+                    }
+                ],
             }
         ]
         claim["courses"][label] = {
@@ -293,8 +332,8 @@ def cli(path: Path, pin: str) -> list[str]:
 def freeze_reader(monkeypatch: pytest.MonkeyPatch) -> None:
     class Clock(datetime):
         @classmethod
-        def now(cls, tz: Any = None) -> datetime:
-            return NOW
+        def now(cls, tz: Any = None) -> Self:
+            return cls.fromtimestamp(NOW.timestamp(), tz)
 
     monkeypatch.setattr(reader, "datetime", Clock)
 
@@ -454,6 +493,110 @@ def test_course_hold(tmp_path: Path, case: str) -> None:
     ]
 
 
+def replace_current(base: Path, updates: dict[str, Any]) -> None:
+    current = base / "local_gradebooks/canvas_archive/captures" / CAPTURE
+    path = current / "core/submissions/71.private.json"
+    rows = json.loads(path.read_bytes())
+    rows[0]["attachments"][0].update(updates)
+    save(path, rows)
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"uuid": "replaced"},
+        {"updated_at": "2026-12-12T08:03:00Z"},
+        {"display_name": "other.pdf"},
+        {"sha256": "a" * 64},
+        {"content-type": "image/png"},
+    ],
+)
+def test_same_size_replacement_holds_only_affected_archive(
+    tmp_path: Path, updates: dict[str, Any]
+) -> None:
+    args = fixture(tmp_path)
+    before = reader.project(*args, CYCLE, TERM, now=NOW)
+    replace_current(tmp_path, updates)
+    after = reader.project(*args, CYCLE, TERM, now=NOW)
+    for i in (0, 2, 3):
+        assert after["receipts"][i] == before["receipts"][i]
+    held = after["receipts"][1]
+    assert held["status"] == "HELD" and held["reason"] == "ARCHIVE_INDEX_OR_VERSION"
+    assert held["receipt_id"] is None and held["verified_at_utc"] is None
+    assert after["private_canvas_archive"]["CORE"] is None
+    assert reader.project(*args, CYCLE, TERM, now=NOW) == after
+
+
+def test_replay_ignores_url_rotation_and_equivalent_timestamp(tmp_path: Path) -> None:
+    args = fixture(tmp_path)
+    before = reader.project(*args, CYCLE, TERM, now=NOW)
+    replace_current(tmp_path, {"updated_at": "2026-12-12T07:08:00Z", "url": "rotated"})
+    assert reader.project(*args, CYCLE, TERM, now=NOW) == before
+
+
+def test_matching_server_checksums_must_also_match_reused_bytes(tmp_path: Path) -> None:
+    args = fixture(tmp_path, wrong_hash=True)
+    result = reader.project(*args, CYCLE, TERM, now=NOW)
+    assert [r["reason"] for r in result["receipts"]] == [
+        None,
+        "ARCHIVE_INDEX_OR_VERSION",
+        None,
+        None,
+    ]
+
+
+def test_unsubmitted_without_upload_stays_bound() -> None:
+    saved: dict[str, Any] = {
+        "submission_id": None,
+        "attempt": None,
+        "submission_type": "none",
+        "submitted_at": None,
+        "attachments": [],
+    }
+    reader._check_current_submission({"attempt": None}, saved)
+    with pytest.raises(ValueError):
+        reader._check_current_submission({"attachments": {}}, saved)
+
+
+@pytest.mark.parametrize("updates", [{"id": 702}, {"submission_type": "online_url"}])
+def test_current_submission_binding_changes_without_new_attempt(
+    tmp_path: Path, updates: dict[str, Any]
+) -> None:
+    args = fixture(tmp_path)
+    folder = tmp_path / "local_gradebooks/canvas_archive/captures" / CAPTURE
+    path = folder / "core/submissions/71.private.json"
+    rows = json.loads(path.read_bytes())
+    rows[0].update(updates)
+    save(path, rows)
+    result = reader.project(*args, CYCLE, TERM, now=NOW)
+    assert [r["status"] for r in result["receipts"]] == [
+        "VERIFIED",
+        "HELD",
+        "VERIFIED",
+        "VERIFIED",
+    ]
+
+
+def test_coalesced_history_must_match_one_complete_observation() -> None:
+    raw = {
+        "display_name": "practice.pdf",
+        "size": 3,
+        "uuid": "A",
+        "content-type": "application/pdf",
+    }
+    saved = {
+        "size": 3,
+        "native_suffix_sha256": hashlib.sha256(b"practice.pdf").hexdigest(),
+        "metadata_observations": [
+            {"uuid": "A", "content_type": "image/png"},
+            {"uuid": "B", "content_type": "application/pdf"},
+        ],
+    }
+    with pytest.raises(ValueError):
+        reader._check_current_file(raw, saved)
+    reader._check_current_file({**raw, "uuid": "B"}, saved)
+
+
 def test_pointer_race(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     args = fixture(tmp_path)
     original = reader._archive
@@ -509,7 +652,21 @@ def test_nonprovider_history_holds_archive_not_gradebook(tmp_path: Path) -> None
 
 if __name__ == "__main__":
     # Cross-repo rehearsal: materialize only aggregate JSON on stdout.
+    from argparse import ArgumentParser
     from tempfile import TemporaryDirectory
 
+    parser = ArgumentParser()
+    parser.add_argument(
+        "--case",
+        choices=("complete", "core-replaced", "advanced-missing"),
+        default="complete",
+    )
+    scenario = parser.parse_args().case
     with TemporaryDirectory() as scratch:
-        print(json.dumps(reader.project(*fixture(Path(scratch)), CYCLE, TERM, now=NOW)))
+        base = Path(scratch)
+        inputs = fixture(base)
+        if scenario == "core-replaced":
+            replace_current(base, {"uuid": "replaced"})
+        elif scenario == "advanced-missing":
+            (base / "zip/old.zip").rename(base / "zip/withheld.zip")
+        print(json.dumps(reader.project(*inputs, CYCLE, TERM, now=NOW)))

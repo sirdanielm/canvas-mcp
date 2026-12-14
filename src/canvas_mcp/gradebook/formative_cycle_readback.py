@@ -435,6 +435,60 @@ def _signature(f: Record) -> str:
     )
 
 
+def _check_current_file(raw: Record, saved: Record) -> None:
+    """Match the collector's stable fields, independent of signed URL rotation."""
+    display = raw["display_name"]
+    require(
+        isinstance(display, str)
+        and display
+        and not display.startswith("[CONTENT_REDACTED")
+    )
+    suffix = re.sub(r'[\x00/\\:*?"<>|]+', "_", display)
+    require(
+        count(raw["size"]) == count(saved["size"])
+        and hashlib.sha256(suffix.encode()).hexdigest() == saved["native_suffix_sha256"]
+    )
+    observed: Record = {}
+    if raw.get("uuid") is not None:
+        observed["uuid"] = raw["uuid"]
+    for field in ("created_at", "updated_at", "modified_at"):
+        if field in raw:
+            stamp = raw[field]
+            observed[field] = instant(stamp).isoformat() if stamp is not None else None
+    mime = raw.get("content-type", raw.get("content_type"))
+    if mime is not None:
+        observed["content_type"] = mime
+    checksums = {
+        k: raw[k].lower() for k in ("md5", "sha1", "sha256") if raw.get(k) is not None
+    }
+    if checksums:
+        observed["server_checksums"] = checksums
+    # The collector can coalesce history and current observations. Require
+    # one complete matching observation, never a mix of fields from several.
+    require(observed in saved["metadata_observations"])
+
+
+def _check_current_submission(raw: Record, saved: Record) -> None:
+    submitted = raw.get("submitted_at")
+    require(
+        raw.get("id") == saved["submission_id"]
+        and type(raw.get("id")) is type(saved["submission_id"])
+        and raw.get("attempt") == saved["attempt"]
+        and type(raw.get("attempt")) is type(saved["attempt"])
+        and (raw.get("submission_type") or "none") == saved["submission_type"]
+        and (instant(submitted).isoformat() if submitted is not None else None)
+        == saved["submitted_at"]
+    )
+    attachments = raw.get("attachments")
+    require(attachments is None or isinstance(attachments, list))
+    require(saved["submission_type"] != "online_upload" or attachments)
+    files = {identifier(f["file_id"]): f for f in saved["attachments"]}
+    require(len(files) == len(saved["attachments"]))
+    for current in attachments or []:
+        _check_current_file(current, files.pop(identifier(current["id"])))
+    require(not files)
+
+
 def _archive(
     source: Path,
     claim: Record,
@@ -456,23 +510,11 @@ def _archive(
     )
 
     # A previous archive's bytes are reusable. Its old "current" attempt is not.
-    def fingerprint(
-        row: Record, *, saved: bool
-    ) -> tuple[str, str, Any, tuple[tuple[str, int], ...]]:
-        key = "file_id" if saved else "id"
-        return (
-            identifier(row["assignment_id"]),
-            identifier(row["user_id"]),
-            row["attempt"],
-            tuple(
-                sorted(
-                    (identifier(f[key]), count(f["size"]))
-                    for f in row.get("attachments") or []
-                )
-            ),
-        )
-
-    latest = []
+    latest = {
+        (identifier(r["assignment_id"]), identifier(r["user_id"])): r
+        for r in submissions
+    }
+    require(len(latest) == len(submissions))
     for item in normalized:
         current = [
             v
@@ -483,10 +525,10 @@ def _archive(
             len(current) == 1
             and identifier(current[0]["course_id"]) == identifier(binding["course_id"])
         )
-        latest.append(fingerprint(current[0], saved=True))
-    require(
-        Counter(latest) == Counter(fingerprint(r, saved=False) for r in submissions)
-    )
+        row = current[0]
+        key = identifier(row["assignment_id"]), identifier(row["user_id"])
+        _check_current_submission(latest.pop(key), row)
+    require(not latest)
 
     # Compare the native index with the separate normalized version inventory.
     def identity(a: Record, fid: Any) -> tuple[str, ...]:
@@ -503,8 +545,23 @@ def _archive(
             identifier(fid),
         )
 
+    # Native signatures omit provider checksums. When Canvas supplies a
+    # SHA-256, bind it to the same local bytes that _verify_files hashes.
+    hashes = {
+        (identifier(r["file_id"]), r["source_signature"]): r["locator"]["sha256"]
+        for r in rows
+        if any(a["course"] == label for a in r["associations"])
+    }
+
+    def checked_signature(f: Record) -> str:
+        signature = _signature(f)
+        sha = hashes[(identifier(f["file_id"]), signature)]
+        for observation in f["metadata_observations"]:
+            require(observation.get("server_checksums", {}).get("sha256", sha) == sha)
+        return signature
+
     expected = Counter(
-        (identity(v, f["file_id"]), _signature(f), count(f["size"]))
+        (identity(v, f["file_id"]), checked_signature(f), count(f["size"]))
         for r in normalized
         for v in r["versions"]
         for f in v["attachments"]
