@@ -305,21 +305,23 @@ def _grades(
 
 def _verify_stream(stream: IO[bytes], size: int, expected: dict[str, str]) -> None:
     # SHA-256 is mandatory. A provider's legacy checksums can only veto reuse.
-    hashes = {
+    legacy = {
         name: hashlib.new(name, usedforsecurity=False)
         for name in ("md5", "sha1")
         if name in expected
     }
-    hashes["sha256"] = hashlib.sha256()
+    sha256 = hashlib.sha256()
     remaining = size
     while remaining:
         data = stream.read(min(remaining, 1024 * 1024))
         require(data)
-        for hasher in hashes.values():
+        sha256.update(data)
+        for hasher in legacy.values():
             hasher.update(data)
         remaining -= len(data)
     require(stream.read(1) == b"")
-    require(all(h.hexdigest() == expected[name] for name, h in hashes.items()))
+    require(sha256.hexdigest() == expected["sha256"])
+    require(all(h.hexdigest() == expected[name] for name, h in legacy.items()))
 
 
 def _check_size(locator: Record) -> int:
