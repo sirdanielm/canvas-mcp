@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hold explicit feedback and combined requests in the offline Google
+  Assignments score-only checker. A prior Return intent still requires
+  reconciliation. Existing V1 packets without an action retain their behavior.
+
 - Keep the course grade calculation available when Canvas returns null for a
   grade flag. A null `excused`, `missing`, `late`, `published` or
   `omit_from_final_grade` uses the existing behavior for an absent field.
