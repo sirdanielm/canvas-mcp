@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self
@@ -543,6 +544,55 @@ def test_matching_server_checksums_must_also_match_reused_bytes(tmp_path: Path) 
         None,
         None,
     ]
+
+
+@pytest.mark.parametrize("algorithm", ["md5", "sha1"])
+@pytest.mark.parametrize(
+    ("label", "attachment", "held"),
+    [("core", 0, 1), ("core", 1, 1), ("advanced", 0, 3)],
+)
+def test_provider_checksum_must_match_bytes_even_without_provider_sha256(
+    tmp_path: Path, algorithm: str, label: str, attachment: int, held: int
+) -> None:
+    path, _ = fixture(tmp_path)
+    claim = json.loads(path.read_bytes())
+    directory = tmp_path / "local_gradebooks/canvas_archive/captures" / CAPTURE / label
+    raw = directory / "submissions/71.private.json"
+    normalized = directory / "normalized-versions.private.json"
+    submissions = json.loads(raw.read_bytes())
+    versions = json.loads(normalized.read_bytes())
+    current = submissions[0]["attachments"][attachment]
+    observed = versions[0]["versions"][0]["attachments"][attachment]
+    del current["sha256"]
+    # Keep the native signature, size, local bytes and their SHA-256 unchanged.
+    for data, mismatch in (((str(current["id"]) * 3).encode(), False), (b"new", True)):
+        checksum = hashlib.new(algorithm, data, usedforsecurity=False).hexdigest()
+        current[algorithm] = checksum.upper()
+        observed["metadata_observations"][0]["server_checksums"] = {algorithm: checksum}
+        save(raw, submissions)
+        claim["courses"][label]["versions_sha256"] = save(normalized, versions)
+        result = reader.project(path, save(path, claim), CYCLE, TERM, now=NOW)
+        for i, receipt in enumerate(result["receipts"]):
+            if mismatch and i == held:
+                assert receipt["status"] == "HELD"
+                assert receipt["reason"] == "ARCHIVE_BYTES_UNVERIFIED"
+                assert receipt["receipt_id"] is None
+            else:
+                assert receipt["status"] == "VERIFIED"
+
+
+def test_every_digest_must_match_including_the_indexed_sha256() -> None:
+    payload = b"x" * (1024 * 1024 + 5)
+    expected = {
+        name: hashlib.new(name, payload, usedforsecurity=False).hexdigest()
+        for name in ("md5", "sha1", "sha256")
+    }
+    reader._verify_stream(BytesIO(payload), len(payload), expected)
+    for name, value in expected.items():
+        with pytest.raises(ValueError):
+            reader._verify_stream(
+                BytesIO(payload), len(payload), {**expected, name: "0" * len(value)}
+            )
 
 
 def test_unsubmitted_without_upload_stays_bound() -> None:

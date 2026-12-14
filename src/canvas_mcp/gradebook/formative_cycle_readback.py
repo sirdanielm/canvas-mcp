@@ -303,16 +303,23 @@ def _grades(
     return aids, submissions
 
 
-def _hash_stream(stream: IO[bytes], size: int) -> str:
-    sha = hashlib.sha256()
+def _verify_stream(stream: IO[bytes], size: int, expected: dict[str, str]) -> None:
+    # SHA-256 is mandatory. A provider's legacy checksums can only veto reuse.
+    hashes = {
+        name: hashlib.new(name, usedforsecurity=False)
+        for name in ("md5", "sha1")
+        if name in expected
+    }
+    hashes["sha256"] = hashlib.sha256()
     remaining = size
     while remaining:
         data = stream.read(min(remaining, 1024 * 1024))
         require(data)
-        sha.update(data)
+        for hasher in hashes.values():
+            hasher.update(data)
         remaining -= len(data)
     require(stream.read(1) == b"")
-    return sha.hexdigest()
+    require(all(h.hexdigest() == expected[name] for name, h in hashes.items()))
 
 
 def _check_size(locator: Record) -> int:
@@ -321,7 +328,9 @@ def _check_size(locator: Record) -> int:
     return size
 
 
-def _verify_standalone(row: Record, source: Path, claim: Record) -> None:
+def _verify_standalone(
+    row: Record, source: Path, claim: Record, expected: dict[str, str]
+) -> None:
     locator = row["locator"]
     size = _check_size(locator)
     require(locator.get("kind") in {None, "LOCAL_FILE", "PRIOR_DELTA_FILE"})
@@ -340,16 +349,21 @@ def _verify_standalone(row: Record, source: Path, claim: Record) -> None:
         require(path.is_relative_to(Path(claim["delta_root"])))
     with private_file(path) as stream:
         require(os.fstat(stream.fileno()).st_size == size)
-        observed = _hash_stream(stream, size)
-    require(observed == locator["sha256"])
+        _verify_stream(stream, size, expected)
 
 
-def _verify_files(rows: list[Record], source: Path, claim: Record) -> Counter[str]:
+def _verify_files(
+    rows: list[Record],
+    source: Path,
+    claim: Record,
+    checksums: dict[tuple[str, str], dict[str, str]],
+) -> Counter[str]:
     """Hash each ZIP from one open descriptor, without extraction or N open containers."""
     verified: Counter[str] = Counter()
-    groups: dict[Path, list[Record]] = defaultdict(list)
+    groups: dict[Path, list[tuple[Record, dict[str, str]]]] = defaultdict(list)
     for row in rows:
         locator = row["locator"]
+        expected = checksums[(identifier(row["file_id"]), row["source_signature"])]
         try:
             if locator.get("kind") == "ZIP_MEMBER":
                 path = Path(locator["archive_path"])
@@ -357,9 +371,9 @@ def _verify_files(rows: list[Record], source: Path, claim: Record) -> Counter[st
                     row["state"] == "REUSED"
                     and path.is_relative_to(Path(claim["zip_root"]))
                 )
-                groups[path].append(locator)
+                groups[path].append((locator, expected))
             else:
-                _verify_standalone(row, source, claim)
+                _verify_standalone(row, source, claim, expected)
                 verified[row["state"]] += 1
         except INVALID:
             continue
@@ -369,7 +383,7 @@ def _verify_files(rows: list[Record], source: Path, claim: Record) -> Counter[st
         try:
             with private_file(path) as stream, ZipFile(stream) as archive:
                 names = Counter(archive.namelist())
-                for loc in members:
+                for loc, expected in members:
                     try:
                         size = _check_size(loc)
                         require(names[loc["member_path"]] == 1)
@@ -380,7 +394,7 @@ def _verify_files(rows: list[Record], source: Path, claim: Record) -> Counter[st
                             and not info.flag_bits & 1
                         )
                         with archive.open(info) as member:
-                            require(_hash_stream(member, size) == loc["sha256"])
+                            _verify_stream(member, size, expected)
                         verified["REUSED"] += 1
                     except archive_errors:
                         continue
@@ -545,19 +559,23 @@ def _archive(
             identifier(fid),
         )
 
-    # Native signatures omit provider checksums. When Canvas supplies a
-    # SHA-256, bind it to the same local bytes that _verify_files hashes.
-    hashes = {
-        (identifier(r["file_id"]), r["source_signature"]): r["locator"]["sha256"]
+    # Native signatures omit provider checksums. Combine observations for
+    # the same indexed version without allowing one to override another.
+    checksums = {
+        (identifier(r["file_id"]), r["source_signature"]): {
+            "sha256": r["locator"]["sha256"]
+        }
         for r in rows
         if any(a["course"] == label for a in r["associations"])
     }
 
     def checked_signature(f: Record) -> str:
         signature = _signature(f)
-        sha = hashes[(identifier(f["file_id"]), signature)]
+        expected = checksums[(identifier(f["file_id"]), signature)]
         for observation in f["metadata_observations"]:
-            require(observation.get("server_checksums", {}).get("sha256", sha) == sha)
+            for name, value in observation.get("server_checksums", {}).items():
+                require(name in ("md5", "sha1", "sha256"))
+                require(expected.setdefault(name, value) == value)
         return signature
 
     expected = Counter(
@@ -581,7 +599,7 @@ def _archive(
                 for a in links
             )
     require(observed == expected and all(n == 1 for n in expected.values()))
-    verified = _verify_files(selected, source, claim)
+    verified = _verify_files(selected, source, claim, checksums)
     return {
         "new": verified["SAVED"],
         "reused": verified["REUSED"],
