@@ -436,3 +436,11 @@ def test_conflicting_journal_precedes_action_and_placement_routing() -> None:
     value["journal"]["intent_ref"] = "d" * 64
     value["owner_observation"]["grading_owner"] = "CANVAS_SPEEDGRADER"
     assert evaluate(value)["provider"] == "CONFLICTING_JOURNAL"
+
+
+def test_unsupported_action_cannot_route_to_speedgrader() -> None:
+    value = packet()
+    value["owner_observation"]["grading_owner"] = "CANVAS_SPEEDGRADER"
+    assert evaluate(value)["disposition"] == "USE_STANDARD_SPEEDGRADER_REVIEW"
+    value["requested_action"] = "SCORE_AND_FEEDBACK"
+    assert evaluate(value)["disposition"] == "HOLD_UNSUPPORTED_RELEASE_ACTION"
