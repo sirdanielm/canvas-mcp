@@ -28,6 +28,33 @@ supply trusted callbacks directly to `create_server`; MCP arguments cannot selec
 an adapter, private path, owner callback or raw release body. Batch execution must
 apply the same source-owner boundary as individual score operations.
 
+## Privacy review checkpoint (2026-12-13)
+
+Use the [existing student PIN policy](STUDENT-PIN-POLICY.md) only for authorized
+private derived copies. Keep Canvas/Google originals, exact turn-ins, roster
+crosswalks, and native comments unchanged and in their approved private scope.
+A name-based match, copied template, missing provider placement, or mismatched
+version/attempt is not proof that work was submitted. Hold unknown templates and
+unverified copies or edits rather than reusing a stale review or downgrading to
+raw forwarding.
+
+An approved connector read is not permission to export or send a document.
+Verify the acting course role, explicit scope and allowlisted destination, and
+enforce that operation's own permission. For any separately authorized remote
+inference handoff, require an independently reviewed minimum derivative bound
+to exact bytes. Check visible and embedded identity, including handwriting,
+filename/title, metadata, selectable text, OCR, annotations, links, comments,
+hidden/revision content and media. Unknown or residual identity holds locally;
+never pass the original as fallback. PINs and linkable pseudonyms stay private.
+
+Verify private destination access and reopen exact content before reporting
+staged, sent or read back. Preserve existing retention/access policy. For
+shared dashboards, Sites/Atlas, MWO, Budget and aggregate logs emit only
+non-identifying counts and status; no student rows, target IDs, private links,
+raw responses or feedback. The presence of local source and fictional tests
+does not establish guard behavior in every installed caller, or change hosted
+role defaults, publication policy or provider access.
+
 ## Checklist score profile
 
 A private checklist launcher can supply `checklist_score_owner_factory` through
