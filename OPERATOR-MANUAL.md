@@ -383,6 +383,12 @@ receipt. A receipt alone cannot establish today's freshness or current file
 integrity. The operator's private registration identifies the installed
 checkout. The [submission library guide](docs/grass-workflow-integration.md#retained-canvas-submission-library)
 covers retained-file lookup and provider-only gaps.
+The separate [masked-clone qualification candidate](docs/canvas-masked-archive-eligibility.md)
+never exports originals or runs a transport. Default archive privacy remains unchanged.
+
+For a read-only 12HRsdmGrAss rehearsal, the [cycle readback
+adapter](docs/formative-cycle-readback.md) checks an independently pinned
+accepted capture. It does not start the collector or install a schedule.
 
 ### Download course materials
 
