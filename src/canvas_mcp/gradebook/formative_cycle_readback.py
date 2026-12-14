@@ -303,16 +303,25 @@ def _grades(
     return aids, submissions
 
 
-def _hash_stream(stream: IO[bytes], size: int) -> str:
-    sha = hashlib.sha256()
+def _verify_stream(stream: IO[bytes], size: int, expected: dict[str, str]) -> None:
+    # SHA-256 is mandatory. A provider's legacy checksums can only veto reuse.
+    legacy = {
+        name: hashlib.new(name, usedforsecurity=False)
+        for name in ("md5", "sha1")
+        if name in expected
+    }
+    sha256 = hashlib.sha256()
     remaining = size
     while remaining:
         data = stream.read(min(remaining, 1024 * 1024))
         require(data)
-        sha.update(data)
+        sha256.update(data)
+        for hasher in legacy.values():
+            hasher.update(data)
         remaining -= len(data)
     require(stream.read(1) == b"")
-    return sha.hexdigest()
+    require(sha256.hexdigest() == expected["sha256"])
+    require(all(h.hexdigest() == expected[name] for name, h in legacy.items()))
 
 
 def _check_size(locator: Record) -> int:
@@ -321,7 +330,9 @@ def _check_size(locator: Record) -> int:
     return size
 
 
-def _verify_standalone(row: Record, source: Path, claim: Record) -> None:
+def _verify_standalone(
+    row: Record, source: Path, claim: Record, expected: dict[str, str]
+) -> None:
     locator = row["locator"]
     size = _check_size(locator)
     require(locator.get("kind") in {None, "LOCAL_FILE", "PRIOR_DELTA_FILE"})
@@ -340,16 +351,21 @@ def _verify_standalone(row: Record, source: Path, claim: Record) -> None:
         require(path.is_relative_to(Path(claim["delta_root"])))
     with private_file(path) as stream:
         require(os.fstat(stream.fileno()).st_size == size)
-        observed = _hash_stream(stream, size)
-    require(observed == locator["sha256"])
+        _verify_stream(stream, size, expected)
 
 
-def _verify_files(rows: list[Record], source: Path, claim: Record) -> Counter[str]:
+def _verify_files(
+    rows: list[Record],
+    source: Path,
+    claim: Record,
+    checksums: dict[tuple[str, str], dict[str, str]],
+) -> Counter[str]:
     """Hash each ZIP from one open descriptor, without extraction or N open containers."""
     verified: Counter[str] = Counter()
-    groups: dict[Path, list[Record]] = defaultdict(list)
+    groups: dict[Path, list[tuple[Record, dict[str, str]]]] = defaultdict(list)
     for row in rows:
         locator = row["locator"]
+        expected = checksums[(identifier(row["file_id"]), row["source_signature"])]
         try:
             if locator.get("kind") == "ZIP_MEMBER":
                 path = Path(locator["archive_path"])
@@ -357,9 +373,9 @@ def _verify_files(rows: list[Record], source: Path, claim: Record) -> Counter[st
                     row["state"] == "REUSED"
                     and path.is_relative_to(Path(claim["zip_root"]))
                 )
-                groups[path].append(locator)
+                groups[path].append((locator, expected))
             else:
-                _verify_standalone(row, source, claim)
+                _verify_standalone(row, source, claim, expected)
                 verified[row["state"]] += 1
         except INVALID:
             continue
@@ -369,7 +385,7 @@ def _verify_files(rows: list[Record], source: Path, claim: Record) -> Counter[st
         try:
             with private_file(path) as stream, ZipFile(stream) as archive:
                 names = Counter(archive.namelist())
-                for loc in members:
+                for loc, expected in members:
                     try:
                         size = _check_size(loc)
                         require(names[loc["member_path"]] == 1)
@@ -380,7 +396,7 @@ def _verify_files(rows: list[Record], source: Path, claim: Record) -> Counter[st
                             and not info.flag_bits & 1
                         )
                         with archive.open(info) as member:
-                            require(_hash_stream(member, size) == loc["sha256"])
+                            _verify_stream(member, size, expected)
                         verified["REUSED"] += 1
                     except archive_errors:
                         continue
@@ -435,6 +451,60 @@ def _signature(f: Record) -> str:
     )
 
 
+def _check_current_file(raw: Record, saved: Record) -> None:
+    """Match the collector's stable fields, independent of signed URL rotation."""
+    display = raw["display_name"]
+    require(
+        isinstance(display, str)
+        and display
+        and not display.startswith("[CONTENT_REDACTED")
+    )
+    suffix = re.sub(r'[\x00/\\:*?"<>|]+', "_", display)
+    require(
+        count(raw["size"]) == count(saved["size"])
+        and hashlib.sha256(suffix.encode()).hexdigest() == saved["native_suffix_sha256"]
+    )
+    observed: Record = {}
+    if raw.get("uuid") is not None:
+        observed["uuid"] = raw["uuid"]
+    for field in ("created_at", "updated_at", "modified_at"):
+        if field in raw:
+            stamp = raw[field]
+            observed[field] = instant(stamp).isoformat() if stamp is not None else None
+    mime = raw.get("content-type", raw.get("content_type"))
+    if mime is not None:
+        observed["content_type"] = mime
+    checksums = {
+        k: raw[k].lower() for k in ("md5", "sha1", "sha256") if raw.get(k) is not None
+    }
+    if checksums:
+        observed["server_checksums"] = checksums
+    # The collector can coalesce history and current observations. Require
+    # one complete matching observation, never a mix of fields from several.
+    require(observed in saved["metadata_observations"])
+
+
+def _check_current_submission(raw: Record, saved: Record) -> None:
+    submitted = raw.get("submitted_at")
+    require(
+        raw.get("id") == saved["submission_id"]
+        and type(raw.get("id")) is type(saved["submission_id"])
+        and raw.get("attempt") == saved["attempt"]
+        and type(raw.get("attempt")) is type(saved["attempt"])
+        and (raw.get("submission_type") or "none") == saved["submission_type"]
+        and (instant(submitted).isoformat() if submitted is not None else None)
+        == saved["submitted_at"]
+    )
+    attachments = raw.get("attachments")
+    require(attachments is None or isinstance(attachments, list))
+    require(saved["submission_type"] != "online_upload" or attachments)
+    files = {identifier(f["file_id"]): f for f in saved["attachments"]}
+    require(len(files) == len(saved["attachments"]))
+    for current in attachments or []:
+        _check_current_file(current, files.pop(identifier(current["id"])))
+    require(not files)
+
+
 def _archive(
     source: Path,
     claim: Record,
@@ -456,23 +526,11 @@ def _archive(
     )
 
     # A previous archive's bytes are reusable. Its old "current" attempt is not.
-    def fingerprint(
-        row: Record, *, saved: bool
-    ) -> tuple[str, str, Any, tuple[tuple[str, int], ...]]:
-        key = "file_id" if saved else "id"
-        return (
-            identifier(row["assignment_id"]),
-            identifier(row["user_id"]),
-            row["attempt"],
-            tuple(
-                sorted(
-                    (identifier(f[key]), count(f["size"]))
-                    for f in row.get("attachments") or []
-                )
-            ),
-        )
-
-    latest = []
+    latest = {
+        (identifier(r["assignment_id"]), identifier(r["user_id"])): r
+        for r in submissions
+    }
+    require(len(latest) == len(submissions))
     for item in normalized:
         current = [
             v
@@ -483,10 +541,10 @@ def _archive(
             len(current) == 1
             and identifier(current[0]["course_id"]) == identifier(binding["course_id"])
         )
-        latest.append(fingerprint(current[0], saved=True))
-    require(
-        Counter(latest) == Counter(fingerprint(r, saved=False) for r in submissions)
-    )
+        row = current[0]
+        key = identifier(row["assignment_id"]), identifier(row["user_id"])
+        _check_current_submission(latest.pop(key), row)
+    require(not latest)
 
     # Compare the native index with the separate normalized version inventory.
     def identity(a: Record, fid: Any) -> tuple[str, ...]:
@@ -503,8 +561,27 @@ def _archive(
             identifier(fid),
         )
 
+    # Native signatures omit provider checksums. Combine observations for
+    # the same indexed version without allowing one to override another.
+    checksums = {
+        (identifier(r["file_id"]), r["source_signature"]): {
+            "sha256": r["locator"]["sha256"]
+        }
+        for r in rows
+        if any(a["course"] == label for a in r["associations"])
+    }
+
+    def checked_signature(f: Record) -> str:
+        signature = _signature(f)
+        expected = checksums[(identifier(f["file_id"]), signature)]
+        for observation in f["metadata_observations"]:
+            for name, value in observation.get("server_checksums", {}).items():
+                require(name in ("md5", "sha1", "sha256"))
+                require(expected.setdefault(name, value) == value)
+        return signature
+
     expected = Counter(
-        (identity(v, f["file_id"]), _signature(f), count(f["size"]))
+        (identity(v, f["file_id"]), checked_signature(f), count(f["size"]))
         for r in normalized
         for v in r["versions"]
         for f in v["attachments"]
@@ -524,7 +601,7 @@ def _archive(
                 for a in links
             )
     require(observed == expected and all(n == 1 for n in expected.values()))
-    verified = _verify_files(selected, source, claim)
+    verified = _verify_files(selected, source, claim, checksums)
     return {
         "new": verified["SAVED"],
         "reused": verified["REUSED"],
