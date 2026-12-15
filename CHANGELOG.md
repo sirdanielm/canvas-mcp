@@ -62,6 +62,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### SDM fork maintenance
 
+- [Two-course readback](docs/formative-cycle-readback.md) verifies existing
+  gradebook and archive evidence. Each attachment must match its SHA-256 and
+  any supplied provider checksums. A mismatch holds the affected component.
+- The separate [exact score profile](OPERATOR-MANUAL.md#dottie-exact-canvas-score-posting-no-gradebook-imports) accepts JSON requests.
+  Its default configuration omits dispatch. Enabling a write-capable profile
+  requires separate commissioning and exact approval.
+- [Masked attachment eligibility](docs/canvas-masked-archive-eligibility.md)
+  checks a restricted PNG workflow locally. It grants no export permission.
+- [Exact comment removal](docs/superpowers/specs/2026-12-12-exact-submission-comment-delete-design.md)
+  is a disabled design proposal. No deletion tool was added.
+
 - On December 10, 2026, the GET-only worker and private archive gained an
   optional macOS launcher that checks the reviewed bootstrap, role code and
   Python dependencies before starting. The worker can generate the pinned
