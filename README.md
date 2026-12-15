@@ -155,9 +155,12 @@ authority. Upstream distributes them through `npx skills add vishalsachdev/canva
 <a id="-privacy--data-protection"></a>
 
 Keep credentials, original student evidence, PIN crosswalks, journals and backups
-outside Git and the public website root. Optional `ENABLE_DATA_ANONYMIZATION=true`
-reduces supported identity fields sent to an AI client; Canvas and the client's
-own data policies still apply. Private local student copies use the registry-bound
+outside Git and the public website root. The main client defaults to
+`ENABLE_DATA_ANONYMIZATION=true`. It reduces supported identity fields on
+covered endpoints. The dedicated gradebook reader retains exact identities
+in private local snapshots. The worker updates the teacher’s workbook.
+Canvas and client data policies still apply.
+Private local student copies use the registry-bound
 four-digit text PIN from `Student Info`, preserving leading zeros and holding
 unmatched/conflicting identities. See the [PIN policy](docs/STUDENT-PIN-POLICY.md).
 
