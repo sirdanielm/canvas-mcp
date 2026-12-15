@@ -19,7 +19,7 @@ import httpx
 
 from canvas_mcp.core.untrusted_content import contains_fence_markers
 
-from .client import GradebookClient, GradebookError
+from .client import GradebookClient, GradebookError, pagination_links
 from .comment_policy import inspect_body as inspect_unit2_body
 from .ledger import Ledger
 from .model import compare_edits, digest, grade_value, identifier, submission_cell
@@ -220,15 +220,16 @@ async def comment_state(
     root = f"{client.origin}/api/v1/courses/{target.course_id}/assignments/{target.assignment_id}"
     # Upstream's checkpoint protection field is conditional on this include.
     # An absent/null field remains unknown; requesting it supplies no default.
+    incomplete = "Exact comment GET was paginated; completeness is unverified."
     assignment = await client._get(root, [("include[]", "checkpoints")])
+    if pagination_links(assignment):
+        raise GradebookError(incomplete)
     submission = await client._get(
         root + "/submissions/" + target.user_id,
         [("include[]", "visibility"), ("include[]", "submission_comments")],
     )
-    if assignment.links.get("next") or submission.links.get("next"):
-        raise GradebookError(
-            "Exact comment GET was paginated; completeness is unverified."
-        )
+    if pagination_links(submission):
+        raise GradebookError(incomplete)
     # Canvas's single-submission serializer includes all readable non-draft
     # comments for include[]=submission_comments; the parser separately rejects
     # missing arrays, malformed identities and duplicate IDs. Not global/draft coverage.
