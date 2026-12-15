@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Follow case-insensitive and multi-relation Canvas pagination links during
+  gradebook reads. Stop on ambiguous, malformed or repeated continuations.
+  Exact comment checks reject paginated evidence before claiming full coverage.
+
 - Hold explicit feedback and combined requests in the offline Google
   Assignments score-only checker. A prior Return intent still requires
   reconciliation. Existing V1 packets without an action retain their behavior.
