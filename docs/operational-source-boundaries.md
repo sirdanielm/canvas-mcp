@@ -107,6 +107,14 @@ LocalGrAss integrations select on the source path.
 | Unit 2 native reader | `CANVAS_UNIT2_NATIVE_READER_SOURCE`, `CANVAS_UNIT2_NATIVE_READER_SHA256` |
 | Unit 2 native capture sink | `CANVAS_UNIT2_CAPTURE_SINK_SOURCE`, `CANVAS_UNIT2_CAPTURE_SINK_SHA256` |
 
+For the fictional Unit 2 cached review check, set `UNIT2_CANONICAL_SOURCE_DIR`
+to the reviewed GrAss `tools/unit2` directory and use Node.js 22.18 or later
+through `UNIT2_NODE_PATH` or `PATH`. Run `pytest tests/test_unit2_cached_review.py`.
+For replay, supply independent `FilePin` values for `key_cue_catalog.mjs` and
+`catalog_compact_feedback.mjs` when the pinned preparer imports them. The loader
+links only the supplied module bytes in memory. A successful replay still holds
+the preview for assignment review and authorizes no delivery.
+
 Record exact source pins, passed cases and optional skips privately. Keep native
 integration evidence separate from portable CI and installed adoption. A source
 repair does not turn an uncertain write into a retryable one.
