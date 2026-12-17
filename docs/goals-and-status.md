@@ -254,6 +254,22 @@ The [formative intake procedure](grass-workflow-integration.md#formative-review-
 describes the evidence checks. The installed operator and its receipts determine
 which stages ran for a specific capture.
 
+### December 14 installation checkpoint
+
+The local deployment used [merged source `59234f7`](https://github.com/sirdanielm/canvas-mcp/commit/59234f76a3a532a0f486bd4e44ba9a4659e52e67).
+A fresh host verified all eight configured profiles. The separate archive
+status service retained its own implementation. The scheduled downloader
+verified an existing capture offline, and the GET-only worker produced two
+advancing ready heartbeats. The operator retained the private launchers and
+bindings. The optional macOS templates remain a separate installation choice.
+
+Some existing Desktop connections still used earlier releases at that check.
+Verify [process ownership and adoption](repository-maintenance.md#mcp-process-ownership-and-adoption)
+after an idle restart. For a new session, use the
+[write-disabled connection check](../CANVAS-MCP-RELIABILITY.md#safe-cold-start-check).
+These checks establish neither a new scheduled run nor delivery of a grade
+or comment. Verify those outcomes from the relevant operation receipts.
+
 ## Next work and ownership
 
 | Lane | Owner and next proof |

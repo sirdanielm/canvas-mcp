@@ -21,7 +21,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
-from canvas_mcp.gradebook.client import GradebookError
+from canvas_mcp.gradebook.client import GradebookError, pagination_links
 from canvas_mcp.gradebook.ledger import Ledger
 from canvas_mcp.gradebook.store import Store
 
@@ -246,7 +246,7 @@ class TextCommentDelivery:
         receipt = self._raw(response, "get")
         self._last_get_receipt = receipt
         need(response.status_code == 200 and not response.is_redirect, "CURRENT_GET_FAILED")
-        need(not response.links.get("next") and not response.links.get("prev"), "INCOMPLETE_OR_PAGINATED_GET")
+        need(not pagination_links(response), "INCOMPLETE_OR_PAGINATED_GET")
         return _json(response.content), receipt
 
     @staticmethod

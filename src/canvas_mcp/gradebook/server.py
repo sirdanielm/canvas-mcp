@@ -17,8 +17,9 @@ from .checklist_registration import (
     register_checklist_score_tools,
 )
 from .client import GradebookClient, GradebookError
+from .exact_score_audit import validate_score_envelope
 from .ledger import Ledger
-from .model import compare_edits, summary
+from .model import compare_edits, digest, summary
 from .publish import Publisher, write_review_html
 from .refresh import (
     source_digest,
@@ -61,7 +62,13 @@ def create_server(
     checklist_score_owner_factory: ChecklistOwnerFactory | None = None,
     enable_exact_checklist_profile: bool = False,
     checklist_activation_check: Callable[[], object] | None = None,
+    exact_score_profile: bool = False,
 ) -> FastMCP:
+    if exact_score_profile and (
+        enable_comments or enable_qualified_comments or enable_exact_checklist_profile
+        or get_refresh_control is not None
+    ):
+        raise GradebookError("Exact score profile cannot expose comments, checklist or refresh writes.")
     server = FastMCP("canvas-gradebook")
     publisher_options = (
         {} if type(comment_approval_seconds) is int and comment_approval_seconds == 600
@@ -108,7 +115,10 @@ def create_server(
         )
         return server
     publisher = Publisher(client, store, Ledger(store.root), **publisher_options)
-    batches = BatchPublisher(publisher)
+    batches = (
+        BatchPublisher(publisher, exact_score_profile=True)
+        if exact_score_profile else BatchPublisher(publisher)
+    )
     comment_runtime = capture_comment_runtime(Publisher)
     unit1_score_handler: Any | None = None
     pair_score_handler: Any | None = None
@@ -324,7 +334,8 @@ def create_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True))
     async def preview_gradebook_changes(
-        course: str, snapshot_id: str, edits_filename: str
+        course: str, snapshot_id: str, edits_filename: str,
+        expected_edits_sha256: str | None = None,
     ) -> dict[str, Any]:
         """Compare a private inbox edit file against its baseline and fresh Canvas.
 
@@ -343,9 +354,22 @@ def create_server(
                     "Baseline belongs to a different course or Canvas origin."
                 )
             tab_names = (bindings or {}).get(course, {}).get("tab_names")
+            if exact_score_profile and not edits_filename.endswith(".json"):
+                raise GradebookError("Exact score profile accepts only private JSON manifests.")
             edits = store.read_edits(edits_filename, baseline, tab_names)
+            if expected_edits_sha256 is not None and digest(edits) != expected_edits_sha256:
+                raise GradebookError("Edit manifest does not match its expected canonical digest.")
+            if exact_score_profile:
+                validate_score_envelope(edits, expected_edits_sha256)
             current = await client.snapshot(course_id)
             review = compare_edits(baseline, current, edits)
+            if exact_score_profile:
+                receipt_id, _ = store.save("receipt", {
+                    "kind": "EXACT_SCORE_JSON_PREVIEW_V1",
+                    "digest": expected_edits_sha256,
+                    "manifest": edits,
+                })
+                review["exact_score_manifest_receipt"] = receipt_id
             store.save("snapshot", current)
             review_id, path = store.save("review", review)
             return {
@@ -586,6 +610,8 @@ def create_server(
         """
         try:
             course_id = resolve(course)
+            if exact_score_profile or publisher.ledger.exact_audit(operation_id) is not None:
+                return await batches.reconcile_exact(course_id, operation_id)
             handler = source_handler_for_operation(course_id, operation_id)
             if handler is not None:
                 return dict(await handler.reconcile(publisher, course_id, operation_id))

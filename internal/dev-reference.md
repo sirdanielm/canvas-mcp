@@ -24,10 +24,13 @@ ambiguity. Branch prefixes are `feature/`, `fix/`, `docs/`, and `refactor/`.
 
 Isolate concurrent PR work in suitable worktrees from the current maintained
 branch. Keep the primary checkout's shared Git directory and the operational
-`feature/sdm-authoring` checkout available. Synchronize that installation-compatible
-branch after reviewed promotion to `main`; Git sync does not restart or deploy
-services. Integrate new base changes without overwriting another session's work
-and rerun appropriate validation.
+authoring checkout available. Read each configured launch path and verify its
+actual revision and private overlays before changing a checkout. The installed
+source may use a separate local deployment branch. Reconcile
+`feature/sdm-authoring` only after reviewed promotion to `main` and qualification
+of the preserved overlay and runtime pins. Follow the
+[maintenance procedure](../docs/repository-maintenance.md) for recovery and
+runtime checks. Git synchronization leaves running services unchanged.
 
 Before retiring a review checkout, inspect ancestry, staged/unstaged/untracked
 files and ignored preservation needs. Preserve unique work and verify recovery;

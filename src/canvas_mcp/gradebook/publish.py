@@ -19,7 +19,7 @@ import httpx
 
 from canvas_mcp.core.untrusted_content import contains_fence_markers
 
-from .client import GradebookClient, GradebookError
+from .client import GradebookClient, GradebookError, pagination_links
 from .comment_policy import inspect_body as inspect_unit2_body
 from .ledger import Ledger
 from .model import compare_edits, digest, grade_value, identifier, submission_cell
@@ -220,15 +220,16 @@ async def comment_state(
     root = f"{client.origin}/api/v1/courses/{target.course_id}/assignments/{target.assignment_id}"
     # Upstream's checkpoint protection field is conditional on this include.
     # An absent/null field remains unknown; requesting it supplies no default.
+    incomplete = "Exact comment GET was paginated; completeness is unverified."
     assignment = await client._get(root, [("include[]", "checkpoints")])
+    if pagination_links(assignment):
+        raise GradebookError(incomplete)
     submission = await client._get(
         root + "/submissions/" + target.user_id,
         [("include[]", "visibility"), ("include[]", "submission_comments")],
     )
-    if assignment.links.get("next") or submission.links.get("next"):
-        raise GradebookError(
-            "Exact comment GET was paginated; completeness is unverified."
-        )
+    if pagination_links(submission):
+        raise GradebookError(incomplete)
     # Canvas's single-submission serializer includes all readable non-draft
     # comments for include[]=submission_comments; the parser separately rejects
     # missing arrays, malformed identities and duplicate IDs. Not global/draft coverage.
@@ -493,7 +494,7 @@ def target_key(origin: str, course_id: str, change: dict[str, Any]) -> str:
 
 
 async def context(
-    client: GradebookClient, course_id: str, uid: str, aid: str
+    client: GradebookClient, course_id: str, uid: str, aid: str, *, exact_score: bool = False
 ) -> dict[str, Any]:
     root = f"/courses/{identifier(course_id)}/assignments/{identifier(aid)}"
     assignment = await client.get(root)
@@ -512,6 +513,26 @@ async def context(
         or str(submission.get("assignment_id")) != aid
     ):
         raise GradebookError("Submission identity did not match the reviewed target.")
+    if exact_score:
+        types = assignment.get("submission_types")
+        if (
+            not isinstance(types, list)
+            or not types
+            or "external_tool" in types
+            or assignment.get("external_tool_tag_attributes")
+            or "edpuzzle" in str(assignment.get("name", "")).casefold()
+        ):
+            raise GradebookError("External or unclassified grading requires a separate owner route.")
+        if submission.get("custom_grade_status_id") or submission.get("redo_request"):
+            raise GradebookError("Custom or reassignment grading status requires an owner review.")
+        if submission.get("late") or submission.get("missing"):
+            policy = await client.get(f"/courses/{identifier(course_id)}/late_policy")
+            settings = policy.get("late_policy") if isinstance(policy, dict) else None
+            if not isinstance(settings, dict) or any(
+                submission.get(flag) and settings.get(flag + "_submission_deduction_enabled") is not False
+                for flag in ("late", "missing")
+            ):
+                raise GradebookError("Unverified automatic deductions require an owner review.")
     return {
         "assignment": {
             k: assignment.get(k)
@@ -1005,6 +1026,7 @@ class Publisher:
         token: str,
         *,
         independent_targets: bool = False,
+        stop_on_uncertain: bool = False,
         authorization_check: Callable[[], Any] | None = None,
         owner_controls: OwnerControls | None = None,
     ) -> dict[str, Any]:
@@ -1073,6 +1095,7 @@ class Publisher:
                             course_id,
                             item["user_id"],
                             item["assignment_id"],
+                            **({"exact_score": True} if stop_on_uncertain else {}),
                         )
                         if (
                             item["user_id"] not in active
@@ -1128,7 +1151,7 @@ class Publisher:
                         break
                     except WriteUncertain:
                         self.ledger.mark(operation_id, index, "uncertain")
-                        if independent_targets:
+                        if independent_targets and not stop_on_uncertain:
                             continue
                         break
                     result: dict[str, Any] | None = None
@@ -1167,7 +1190,7 @@ class Publisher:
                     self.ledger.mark(
                         operation_id, index, "verified" if verified else "uncertain"
                     )
-                    if not verified and not independent_targets:
+                    if not verified and (stop_on_uncertain or not independent_targets):
                         break
             except Exception:
                 # Any item at 'sending' remains uncertain, including cancellation/crash

@@ -64,13 +64,14 @@ tools that *replace* data are marked destructive even though they delete nothing
   `create_module`, `create_rubric_from_csv`, `post_*`/`reply_*`, `send_*`,
   `add_module_item`, `assign_peer_review`, `mark_conversations_read`.
 
-**The `create_` prefix is not a safe guide.** Three creators displace existing state
-through an option and are therefore destructive: `create_page` with `front_page=True`
-unseats the course's current front page (Canvas allows exactly one), and both
-`create_rubric` with an `assignment_id` and `associate_rubric` attach a rubric over
-whatever was already associated — the latter also overwriting `use_for_grading` and
-`purpose` even when re-associating the same rubric. Classify by what the call *does*
-to existing state, never by the verb in its name.
+**Check the effect and the preconditions.** `create_page` with
+`front_page=True` displaces the current front page. `create_rubric` carries a
+destructive hint, but its assignment preflight refuses creation before any
+write if it finds `rubric`, `rubric_settings` or `use_rubric_for_grading`.
+Use `update_rubric` with preview and confirmation to edit a rubric.
+`associate_rubric` explicitly replaces an association and can overwrite
+`use_for_grading` and `purpose` even for the same rubric. Never substitute
+creation or reassociation for an edit.
 
 `mark_conversations_read` is a deliberate, documented exception. It replaces a read
 flag, so a strict reading would call it destructive — but nothing user-authored is
@@ -139,7 +140,9 @@ the annotations, and fail closed for a tool it does not know.
 - Handles Union types, Optional types, string→JSON conversion, comma-separated lists
 
 ### Course Identifier Handling
-- `get_course_id()`: Converts any identifier type to Canvas ID
+- `get_course_id()` resolves course aliases, rejects unknown or ambiguous
+  matches and preserves validated explicit `sis_course_id:` identifiers.
+- Use `resolve_numeric_course_id()` when a caller requires a numeric Canvas ID.
 - `get_course_code()`: Reverse lookup from ID to human-readable code
 - `refresh_course_cache()`: Rebuilds identifier mapping from Canvas API
 

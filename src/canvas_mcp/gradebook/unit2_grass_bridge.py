@@ -128,7 +128,7 @@ def validate_decision(
         and plan.get("publication_authorized") is False,
         "Native plan must remain unaccepted and import-disabled.",
     )
-    return deepcopy(result)
+    return deepcopy(cast(dict[str, Any], result))
 
 
 def _arithmetic(native: ModuleType) -> Any:

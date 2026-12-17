@@ -69,6 +69,21 @@ class TestMakeCanvasRequestApiRoot:
         client_module._semaphore_loop_ref = None
 
     @pytest.mark.asyncio
+    async def test_unsupported_root_rejected_before_client_creation(self):
+        with (
+            patch("canvas_mcp.core.config.get_config"),
+            patch.object(client_module, "get_request_credentials", return_value=None),
+            patch.object(client_module, "_get_http_client") as shared,
+            patch.object(client_module.httpx, "AsyncClient") as per_request,
+        ):
+            result = await client_module.make_canvas_request(
+                "get", "/courses", api_root="unknown"
+            )
+        assert result == {"error": "Unsupported api_root: unknown"}
+        shared.assert_not_called()
+        per_request.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_quiz_api_root_uses_quiz_base_and_still_anonymizes(self):
         mock_config = SimpleNamespace(
             canvas_api_url="https://canvas.school.edu/api/v1",

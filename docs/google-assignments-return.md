@@ -80,6 +80,7 @@ Use a mode-0700 private directory and a mode-0600 regular input file.
 | Field | Private input (object unless noted) |
 | --- | --- |
 | `contract`, `canvas_origin` | `GOOGLE_ASSIGNMENTS_RETURN_V1`; the registered Canvas HTTPS origin. |
+| `requested_action` | Only `GOOGLE_ASSIGNMENTS_RETURN_SCORE_ONLY` is supported. Omitting this top-level field preserves the V1 score-only default. An explicit null or any other value blocks score routing. |
 | `target` | `course_id`, `assignment_id`, `user_id`, `submission_id`, `attempt` (positive integers or canonical numeric strings); exact Canvas `submitted_at`; approved/proposed `score` and `points_possible` (numbers or decimal strings). For Google-owned work, include the SHA-256 `material_version_ref` from the reviewed material manifest. |
 | `owner_observation` | Exact `course_id`, `assignment_id`, `points_possible`, `observed_at`; `source: SAVED_INSTRUCTOR_LTI_SETTINGS`; `grading_owner: GOOGLE_ASSIGNMENTS` or `CANVAS_SPEEDGRADER`; exact saved Google `placement_url`; and `placement_ref`, SHA-256 of that URL's UTF-8 bytes. Do not infer the owner from the URL. |
 | `google_before` (preview only) | Exact five scope fields mapped from instructor evidence, `placement_ref`, SHA-256 `material_version_ref` of the independently verified material manifest, `canvas_submitted_at`, `provider_turned_in_at`, `observed_at`, `points_possible`, `state` (`TURNED_IN` or `RETURNED`), `feedback_status: NONE` if verified, and `score` (null when absent). |
@@ -94,6 +95,13 @@ or acknowledgement reference or timestamp goes to reconciliation. If an older
 packet lacks an original binding, recover it from the retained evidence before
 claiming verified delivery.
 
+- **`HOLD_UNSUPPORTED_RELEASE_ACTION`** stops an explicit feedback, combined or
+  unknown request before either score route. Prior intent or conflicting
+  history takes precedence and requires `RECONCILE_NO_REPLAY`. Both outcomes
+  exit 1. Keep feedback drafts intact. Separately confirm the exact feedback,
+  recipient, turn-in and any grade or notification that Return could release.
+  The score checker cannot authorize or verify that release. Never use a
+  Canvas comment or a second Return to resolve an uncertain provider action.
 - **`PREVIEW_ONLY`** is not approval. **`USE_STANDARD_SPEEDGRADER_REVIEW`**
   exits this lane, not its normal approval or targeting process.
 - **`ALREADY_CURRENT_NO_SEND`** closes an already-returned, independently

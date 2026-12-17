@@ -13,8 +13,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from fastmcp import FastMCP
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = SCRIPT_DIR.parent
+# Isolated Python (-I) omits the script directory; use only these pinned siblings.
+sys.path[:0] = [str(ROOT / "src"), str(SCRIPT_DIR)]
 COURSES = {"core": "363308", "advanced": "374070"}
 READ_ONLY_TOOLS = frozenset(
     {
@@ -23,6 +25,29 @@ READ_ONLY_TOOLS = frozenset(
         "get_gradebook_push_status",
     }
 )
+
+DOTTIE_SCORE_READ_TOOLS = frozenset(
+    {
+        "get_canvas_gradebook",
+        "preview_gradebook_changes",
+        "prepare_gradebook_score_batch",
+        "get_gradebook_batch_status",
+        "reconcile_gradebook_push",
+    }
+)
+DOTTIE_SCORE_WRITE_TOOLS = frozenset(
+    {"authorize_gradebook_batch", "execute_gradebook_batch_chunk", "revoke_gradebook_batch"}
+)
+
+
+async def apply_dottie_score_profile(server: FastMCP, *, enable_push: bool) -> None:
+    """Expose only the reviewed JSON-score control path, never spreadsheet imports."""
+    allowed = DOTTIE_SCORE_READ_TOOLS | (DOTTIE_SCORE_WRITE_TOOLS if enable_push else set())
+    for tool in await server.list_tools(run_middleware=False):
+        if tool.name not in allowed:
+            server.local_provider.remove_tool(tool.name)
+    if {tool.name for tool in await server.list_tools(run_middleware=False)} != allowed:
+        raise RuntimeError("The exact score profile could not isolate its reviewed tools.")
 
 
 async def apply_read_only_profile(server: FastMCP) -> None:
@@ -74,6 +99,11 @@ def main() -> int:
         help="Expose only snapshot, EDIT comparison and push status; exclude worker coordination",
     )
     parser.add_argument(
+        "--dottie-exact-scores",
+        action="store_true",
+        help="Restrict MCP to the private JSON-only approve, dispatch and verify score lane",
+    )
+    parser.add_argument(
         "--enable-push",
         action="store_true",
         help="Register the separately confirmed Canvas write tool",
@@ -104,6 +134,14 @@ def main() -> int:
         parser.error("--read-only cannot be combined with writer enablement")
     if args.read_only and args.call is not None and args.call not in READ_ONLY_TOOLS:
         parser.error("--read-only excludes this tool")
+    if args.dottie_exact_scores:
+        if args.read_only or args.enable_comments:
+            parser.error("Exact scores cannot be combined with another profile or comment writes")
+        if args.enable_push and args.owner_adapter is None:
+            parser.error("Exact score writes require a pinned private owner policy")
+        allowed = DOTTIE_SCORE_READ_TOOLS | (DOTTIE_SCORE_WRITE_TOOLS if args.enable_push else set())
+        if args.call is not None and args.call not in allowed:
+            parser.error("Exact score profile excludes this tool")
     if not 600 <= args.comment_approval_seconds <= 1800:
         parser.error("--comment-approval-seconds must be between 600 and 1800")
     # Prevent unrelated .env files from enabling features or logging identities.
@@ -149,7 +187,7 @@ def main() -> int:
         else:
             bindings = (
                 {}
-                if args.read_only
+                if (args.read_only or args.dottie_exact_scores)
                 else json.loads(
                     (ROOT / "config/sdm-gradebook-workbooks.json").read_text(
                         encoding="utf-8"
@@ -159,7 +197,7 @@ def main() -> int:
             # Optional local controller; a missing worker configuration does not
             # disable the existing standalone Canvas snapshot/review tools.
             get_control = None
-            if not args.read_only:
+            if not args.read_only and not args.dottie_exact_scores:
                 from sdm_gradebook_worker import (
                     DEFAULT_CONFIG,
                     google_client,
@@ -199,9 +237,12 @@ def main() -> int:
                 **owner_options,
                 get_refresh_control=get_control,
                 comment_approval_seconds=args.comment_approval_seconds,
+                exact_score_profile=args.dottie_exact_scores,
             )
             if args.read_only:
                 asyncio.run(apply_read_only_profile(server))
+            if args.dottie_exact_scores:
+                asyncio.run(apply_dottie_score_profile(server, enable_push=args.enable_push))
             if args.call:
                 from fastmcp import Client
 
