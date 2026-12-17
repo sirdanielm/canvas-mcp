@@ -29,7 +29,8 @@ if(held){records.result.items[0].earned_points=null;records.result.known_weighte
  records.result.holds.push({item_id:'MC01',reason:'FICTIONAL_SOURCE_HOLD'});}
 const bundle=JSON.parse(JSON.stringify(context.build(records)));
 if(process.argv[4]!=='aux')delete bundle.feedback_reference;
-else bundle.short_corrections={'FRQ01/a':{text:'Fictional explicit correction',authority_reference:'FICTIONAL_OWNER'}};
+else bundle.short_corrections={...bundle.short_corrections,'FRQ01/a':{...bundle.short_corrections?.['FRQ01/a'],
+ text:'Fictional explicit correction',authority_reference:'FICTIONAL_OWNER'}};
 const prep=await import(pathToFileURL(path.join(dir,'prepare_compact_feedback.mjs')));
 let review=null;
 if(itemScope){const reading=JSON.parse(bundle.reading_json),item=reading.items[0],packet=JSON.parse(bundle.packet_json),result=JSON.parse(bundle.result_json);
@@ -45,6 +46,78 @@ def pin(path: Path, raw: bytes) -> cached.FilePin:
     path.write_bytes(raw)
     path.chmod(0o600)
     return cached.FilePin(path, hashlib.sha256(raw).hexdigest(), len(raw))
+
+
+def test_replay_binds_the_catalog_cycle_to_verified_bytes(tmp_path: Path) -> None:
+    """A tiny fictional module graph exercises the loader in portable CI."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Explicit Node runtime unavailable")
+    empty = pin(tmp_path / "empty.json", b"{}")
+    native = cached.NativeFiles(
+        head=empty,
+        packet=empty,
+        reading=empty,
+        reading_manifest=empty,
+        result=empty,
+        policy=empty,
+        academic=empty,
+        feedback=empty,
+    )
+    output = (
+        b'{"status":"MC_COMPLETE","source_binding":{},'
+        b'"publication_allowed":false,"staging_allowed":false}'
+    )
+    prepared = cached.PreparedFiles(
+        empty,
+        pin(tmp_path / "output.json", output),
+        pin(tmp_path / "receipt.json", b"{}\n"),
+    )
+    code = cached.CanonicalFiles(
+        native_adapter=pin(
+            tmp_path / "adapter.mjs", b"import './compact_feedback.mjs';"
+        ),
+        formatter=pin(
+            tmp_path / "formatter.mjs", b"export const result=" + output + b";"
+        ),
+        contract=empty,
+        node_path=Path(node).resolve(),
+        preparer=pin(
+            tmp_path / "preparer.mjs",
+            b"""import './native_compact_input.mjs';
+import {result} from './compact_feedback.mjs';
+import {cue} from './key_cue_catalog.mjs';
+import {check} from './catalog_compact_feedback.mjs';
+export const binding = 'fixture';
+export function prepareCompactFeedback() {
+  if (check() !== cue) throw Error('wrong binding');
+  return {input:{},output:result,receipt:{},inputBytes:Buffer.from('{}'),
+    outputBytes:Buffer.from(JSON.stringify(result))};
+}""",
+        ),
+        key_cue_catalog=pin(tmp_path / "cue.mjs", b"export const cue='fixture';"),
+        catalog_compact_feedback=pin(
+            tmp_path / "catalog.mjs",
+            b"import {binding} from './prepare_compact_feedback.mjs';export const check=()=>binding;",
+        ),
+    )
+    result = cached.qualify_cached_review(prepared, native, code)
+    assert result["state"] == "HELD_ASSIGNMENT_BINDING_REQUIRED"
+    assert result["requests"] == [] and result["publication_allowed"] is False
+    assert {str(tmp_path / name) for name in ("cue.mjs", "catalog.mjs")} <= {
+        entry["path"] for entry in result["readset"]
+    }
+    # Even an adjacent file with the exact expected name is not an authority.
+    (tmp_path / "key_cue_catalog.mjs").write_text("export const cue='fixture';")
+    with pytest.raises(
+        GradebookError, match="^UNIT2_CACHED_NATIVE_QUALIFICATION_HELD$"
+    ):
+        cached.qualify_cached_review(
+            prepared, native, replace(code, key_cue_catalog=None)
+        )
+    (tmp_path / "catalog.mjs").write_bytes(b"export const check=()=>'fixture';")
+    with pytest.raises(GradebookError, match="^UNIT2_CACHED_FILE_CHANGED_OR_UNSAFE$"):
+        cached.qualify_cached_review(prepared, native, code)
 
 
 @pytest.fixture
@@ -128,12 +201,17 @@ def fixture_files(
             path, hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_size
         )
 
+    def catalog_pin(name: str) -> cached.FilePin | None:
+        return source_pin(name) if (directory / name).exists() else None
+
     code = cached.CanonicalFiles(
         source_pin("native_compact_input.mjs"),
         source_pin("compact_feedback.mjs"),
         source_pin("compact_feedback_contract.json"),
         node,
         source_pin("prepare_compact_feedback.mjs"),
+        key_cue_catalog=catalog_pin("key_cue_catalog.mjs"),
+        catalog_compact_feedback=catalog_pin("catalog_compact_feedback.mjs"),
     )
     return prepared, native, code
 
@@ -271,9 +349,25 @@ def test_independently_pinned_auxiliary_metadata_is_preserved(
         cached.qualify_cached_review(
             prepared, replace(native, feedback_reference=None), code
         )
-    with pytest.raises(GradebookError, match="PREPARATION_CHANGED"):
+    # Current native formatters require the authenticated cue for each loss.
+    # Replay without it fails during preparation, before the byte comparison.
+    original_input = json.loads(prepared.input.path.read_bytes())
+    missing = (
+        "UNIT2_CACHED_NATIVE_QUALIFICATION_HELD"
+        if original_input.get("student_key_cues")
+        else "UNIT2_CACHED_PREPARATION_CHANGED"
+    )
+    with pytest.raises(GradebookError, match=f"^{missing}$"):
         cached.qualify_cached_review(
             prepared, replace(native, short_corrections=None), code
+        )
+    assert native.short_corrections is not None
+    corrections = json.loads(native.short_corrections.path.read_bytes())
+    corrections["FRQ01/a"]["text"] = "Changed fictional correction"
+    changed = pin(tmp_path / "changed.json", json.dumps(corrections).encode())
+    with pytest.raises(GradebookError, match="^UNIT2_CACHED_PREPARATION_CHANGED$"):
+        cached.qualify_cached_review(
+            prepared, replace(native, short_corrections=changed), code
         )
 
 
