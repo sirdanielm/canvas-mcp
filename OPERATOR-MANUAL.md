@@ -282,6 +282,8 @@ observation.
 
 ### Individual Canvas scores and feedback
 
+Use the [Canvas MCP reliability runbook](CANVAS-MCP-RELIABILITY.md) to diagnose transport and establish repeatable cold starts. Never use a gradebook CSV upload as a posting fallback.
+
 For Google Assignments LTI, verify the **saved grading owner** of the exact
 placement first. Canvas SpeedGrader uses the ordinary route below. A
 Google-owned placement uses the [score-only Google Return workflow](docs/google-assignments-return.md)
@@ -381,6 +383,12 @@ receipt. A receipt alone cannot establish today's freshness or current file
 integrity. The operator's private registration identifies the installed
 checkout. The [submission library guide](docs/grass-workflow-integration.md#retained-canvas-submission-library)
 covers retained-file lookup and provider-only gaps.
+The separate [masked-clone qualification candidate](docs/canvas-masked-archive-eligibility.md)
+never exports originals or runs a transport. Default archive privacy remains unchanged.
+
+For a read-only 12HRsdmGrAss rehearsal, the [cycle readback
+adapter](docs/formative-cycle-readback.md) checks an independently pinned
+accepted capture. It does not start the collector or install a schedule.
 
 ### Download course materials
 
@@ -454,3 +462,49 @@ Use returned artifact paths/references rather than guessing generated filenames.
 | Archive preflight holds | Preserve QC originals and resolve exact identity/content compatibility; no partial “clean” copy. |
 
 To contribute documentation, use a reviewed `docs/` branch/PR and perform link, formatting, command-contract and privacy review. Prose-only work does not require fabricated runtime tests; applicable required CI still applies before promotion. `docs/` is the public website upload root, so private bindings, credentials, student records and operational backups never belong there. Website publication is a separate manual deployment. Keep this operator reference separate from `AGENTS.md`/`CLAUDE.md`; changing this manual does not create new agent rules, restart services, admit academic cases or enable writers. [Contribution guidance](https://github.com/sirdanielm/canvas-mcp/blob/2e9370466f687868b983c6d6035643edf860dff5/CLAUDE.md), [documentation map](https://github.com/sirdanielm/canvas-mcp/blob/2e9370466f687868b983c6d6035643edf860dff5/docs/documentation-map.md).
+
+### Dottie: exact Canvas score posting (no gradebook imports)
+
+The dedicated score profile communicates through MCP over local stdio. MCP
+is the tool protocol, not a second Canvas account: the Mac-hosted service uses
+the configured Canvas origin and the API credential held in macOS Keychain.
+Nothing copies the token into Dottie, a grade manifest, browser, or review
+artifact.
+
+Use the reviewed `sdm_gradebook_launcher.py --dottie-exact-scores` profile with
+an operator-owned private state directory. Without `--enable-push` it can
+capture, preview, prepare and reconcile, but has no dispatch tool.
+A write-capable installation must be commissioned separately with
+`--enable-push`, a pinned private owner policy, the exact client tool
+allowlist, and a measured MCP handshake and read-only authentication check.
+Do not change network settings or widen token scope to turn a hold into a send.
+An unavailable Mac or Keychain/runtime route means no write; do not switch to a
+gradebook upload. Registering the profile does not authorize publication.
+
+1. Capture a Canvas baseline. In the private inbox, supply only exact JSON
+   `{"course_id":"12","snapshot_id":"…","edits":[{"user_id":"101","assignment_id":"21","value":15}]}`
+   (fictional example). Use positive Canvas IDs as strings and a nonnegative
+   whole-point value. An omitted student/assignment pair means **never touch
+   it**. No CSV, XLSX, feedback, excusal, SIS passback, or blank-grade operation
+   is exposed by this profile. External tool grades, decreases, stale attempts,
+   complex settings and source-protected rows remain separate holds.
+2. Call `preview_gradebook_changes` with course, snapshot, private inbox
+   basename, and `expected_edits_sha256` (canonical compact, sorted-key JSON,
+   not the raw file hash). Prepare with `prepare_gradebook_score_batch` and
+   inspect the exact private review. A digest or server token is not evidence of
+   human approval. No real Canvas write happens in these steps.
+3. When the teacher approves that exact review, record the grant with
+   `authorize_gradebook_batch`. Dispatch the reviewed chunks serially using
+   `execute_gradebook_batch_chunk`. The server records intent, fresh target
+   checks and an independent before/after read of the full affected assignment
+   columns. Require the target result **and** `column_readback=verified` before
+   reporting success. Target outcomes may still contain rejected or not-sent
+   rows; report them separately.
+4. On a timeout, a missing result, an ambiguous target, or an unexpected change
+   outside the exact permitted grade slots, stop. Use `get_gradebook_batch_status`
+   and `reconcile_gradebook_push` (reads only); never retry a possibly sent row.
+   Preserve the private receipt and report the held scope. A different teacher
+   may have edited concurrently; the detector reports changes, it does not
+   infer who made them or roll them back. Unverified affected-column results
+   hold further exact-profile writes for the course in that state directory.
+   Rows proved not sent require a new fresh review, not replay of an old chunk.

@@ -14,6 +14,11 @@ not establish current service liveness or publication authority.
 | Main MCP connection and tools | [README](../README.md), [installation](installation.md), [tool reference](../tools/README.md) |
 | Agent and developer rules | [AGENTS.md](../AGENTS.md), [CLAUDE.md](../CLAUDE.md) |
 | Agent tool usage and catalog | [Tool usage](agent-usage.md), [main tool manifest](../tools/TOOL_MANIFEST.json) |
+| Development targets and school verification | [SDM-first development](SDM-FIRST-DEVELOPMENT.md) |
+| Diagnose a writer connection without sending | [Cold-start check](../CANVAS-MCP-RELIABILITY.md#safe-cold-start-check) |
+| Verify existing gradebook and archive receipts | [Two-course readback](formative-cycle-readback.md) |
+| Check a masked image locally | [Attachment eligibility and limits](canvas-masked-archive-eligibility.md) |
+| Reconcile a provider-owned score | [Google Assignments Return](google-assignments-return.md) |
 | GET/EDIT gradebook operation | [Workflow](sdm-gradebook-workflow.md), [worker and recovery](sdm-gradebook-worker.md) |
 | Gradebook snapshots, previews and status without writer or refresh controls | [Read-only connection](gradebook-read-only-profile.md) |
 | Approved checklist score corrections with a null Canvas attempt | [Paper-credit procedure](sdm-gradebook-workflow.md#manual-paper-credit-reconciliation), [private owner and activation](operational-source-boundaries.md#checklist-score-profile) |

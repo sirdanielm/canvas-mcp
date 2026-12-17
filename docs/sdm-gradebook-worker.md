@@ -196,6 +196,71 @@ Generation starts/installs nothing. Review paths and mode before authorized
 activation; retain the GET-only flag. Verify complete request/readback
 and advancing READY before background use; tests are insufficient.
 
+### Pinned macOS role templates
+
+An installer can bind a GET worker or private archive launcher to a reviewed
+Python installation. Use a dedicated, quiescent release directory. Keep
+credentials, captures, workbooks and writable state outside its code trees.
+The installer's trusted review covers the Python build, frozen dependencies,
+startup hooks, role scripts and their import locations. For the private
+archive, confirm where its workflow actually imports its domain package and
+provenance helper, including in child processes. Stage the domain package
+alone in its import root and the provenance helper alone in its own directory.
+A legacy adapter with fixed paths into shared checkouts needs a separately
+qualified installation that resolves its imports to the isolated directories.
+
+From the reviewed source, run the bootstrap under the macOS system Python.
+Here `SOURCE`, `PIN` and `MANIFEST` are absolute paths. `PIN_SHA` is the
+reviewed SHA-256 of the private role pin. Provisioning inventories the staged
+installation and writes a new private candidate manifest.
+
+```sh
+/usr/bin/python3 -ISB "$SOURCE/scripts/sdm_macos_role_runtime.py" provision \
+  --source "$SOURCE" --role get --pin "$PIN" --expected-pin-sha256 "$PIN_SHA" \
+  --release-manifest "$MANIFEST"
+```
+
+For the archive, use `--role archive` and supply `--archive-domain-root`,
+`--archive-provenance-helper` and `--expected-archive-composition-sha256`.
+The last value pins the reviewed `runtime-imports.json` beside the private
+`refresh_workflow.py`. Its fields are `schema` (1), `domain_root`,
+`provenance_helper` and `entrypoint_sha256`. The paths must identify the code
+used by that workflow. Compare
+the candidate manifest with the intended release, exercise the role in its
+development installation, and retain the approved manifest and bootstrap
+digests in a separately controlled launcher outside the measured code trees.
+Embedding the new digest in a measured wrapper would change the release.
+Recomputing the expected digests from live files at startup would defeat the check.
+
+Run the same bootstrap with `verify` in place of `provision` and add
+`--expected-release-sha256 "$RELEASE_SHA"`. To generate the GET-only
+LaunchAgent after its usual doctor check, provide the same reviewed pins.
+
+```sh
+"$SOURCE/.venv/bin/python" -B "$SOURCE/scripts/sdm_gradebook_worker.py" \
+  --config "$CONFIG" --get-only launch-agent --output "$OUTPUT_PLIST" \
+  --runtime-pin "$PIN" --runtime-pin-sha256 "$PIN_SHA" \
+  --runtime-release-manifest "$MANIFEST" --runtime-release-sha256 "$RELEASE_SHA" \
+  --runtime-bootstrap-sha256 "$BOOTSTRAP_SHA"
+```
+
+An archive installer can generate its matching argument vector with the
+following command. Store the reviewed vector in the private wrapper or
+scheduler. It checks the bootstrap before running it, then verifies the role
+installation before dispatch. The example asks the archive workflow for help.
+
+```sh
+/usr/bin/python3 -ISB "$SOURCE/scripts/sdm_macos_role_launcher.py" \
+  --source "$SOURCE" --role archive --pin "$PIN" --expected-pin-sha256 "$PIN_SHA" \
+  --release-manifest "$MANIFEST" --expected-release-sha256 "$RELEASE_SHA" \
+  --expected-bootstrap-sha256 "$BOOTSTRAP_SHA" -- --help
+```
+
+Keep the previous release and its launcher together for rollback. A passing
+startup check establishes the files present at admission. Use the worker
+heartbeat and operation journal, or the archive's verified capture receipt,
+to establish service health.
+
 ## Coordination and crash recovery
 
 Request/claim/applied/status/heartbeat metadata contains no student records or

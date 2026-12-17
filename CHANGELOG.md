@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Follow case-insensitive and multi-relation Canvas pagination links during
+  gradebook reads. Stop on ambiguous, malformed or repeated continuations.
+  Exact comment checks reject paginated evidence before claiming full coverage.
+
+- Hold explicit feedback and combined requests in the offline Google
+  Assignments score-only checker. A prior Return intent still requires
+  reconciliation. Existing V1 packets without an action retain their behavior.
+
 - Keep the course grade calculation available when Canvas returns null for a
   grade flag. A null `excused`, `missing`, `late`, `published` or
   `omit_from_final_grade` uses the existing behavior for an absent field.
@@ -53,6 +61,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   source change does not upgrade or restart an installed server.
 
 ### SDM fork maintenance
+
+- [Two-course readback](docs/formative-cycle-readback.md) verifies existing
+  gradebook and archive evidence. Each attachment must match its SHA-256 and
+  any supplied provider checksums. A mismatch holds the affected component.
+- The separate [exact score profile](OPERATOR-MANUAL.md#dottie-exact-canvas-score-posting-no-gradebook-imports) accepts JSON requests.
+  Its default configuration omits dispatch. Enabling a write-capable profile
+  requires separate commissioning and exact approval.
+- [Masked attachment eligibility](docs/canvas-masked-archive-eligibility.md)
+  checks a restricted PNG workflow locally. It grants no export permission.
+- [Exact comment removal](docs/superpowers/specs/2026-12-12-exact-submission-comment-delete-design.md)
+  is a disabled design proposal. No deletion tool was added.
+
+- On December 10, 2026, the GET-only worker and private archive gained an
+  optional macOS launcher that checks the reviewed bootstrap, role code and
+  Python dependencies before starting. The worker can generate the pinned
+  LaunchAgent template, and the archive installer can generate the matching
+  command arguments. [PR #108](https://github.com/sirdanielm/canvas-mcp/pull/108).
 
 - On December 10, 2026, module inspection and publication previews began
   labeling Canvas-authored item text. Draft edits bind the displayed preview

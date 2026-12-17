@@ -2,6 +2,9 @@
 
 import copy
 import json
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
 
 import pytest
 import test_gradebook_proposal_preview as preview_cases
@@ -11,6 +14,7 @@ from test_gradebook_native import binding as binding
 
 from canvas_mcp.gradebook import native
 from canvas_mcp.gradebook.client import GradebookError
+from canvas_mcp.gradebook.localgrass_teacher_edit import LocalGrAssEditConnection
 from canvas_mcp.gradebook.model import digest
 from canvas_mcp.gradebook.proposal_preview import prepare_preview, save_preview
 from canvas_mcp.gradebook.store import Store
@@ -22,6 +26,50 @@ from canvas_mcp.gradebook.teacher_edit_transfer import (
 preview_scenario = preview_cases.scenario
 transfer_scenario = transfer_cases.scenario
 repin = preview_cases.repin
+
+
+def test_generic_edit_keeps_score_only_through_revalidation(
+    transfer_scenario: tuple[dict[str, Any], list[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Stub the external owner and its target lookup only. Exercise the same
+    # projection and selection checks used to revalidate a stored EDIT plan.
+    args, _ = transfer_scenario
+    source = Mock(spec=["assert_current"])
+    monkeypatch.setattr(
+        LocalGrAssEditConnection, "_source_files", staticmethod(lambda _: None)
+    )
+    connection = LocalGrAssEditConnection(
+        source,
+        Store(tmp_path),
+        assignment_bindings_path=tmp_path / "assignments",
+        expected_assignment_bindings_sha256="1" * 64,
+        section=args["record"]["section"],
+        registry_path=tmp_path / "registry",
+        shared_tool=tmp_path / "shared",
+        source_lane="SDMGRASS_FORMATIVE",
+    )
+    monkeypatch.setattr(connection, "_project_record", lambda *_: args["record"].copy())
+    receipt = {
+        "payload": {"computation": {"maximum": 20}},
+        "decision_id": "fictional-decision",
+        "decision": {"score": 16, "feedback": "Private formative analysis"},
+    }
+    record, decision = connection._project(
+        receipt, args["current"], args["pin_binding"]
+    )
+    check = connection._check(receipt, args["current"])
+    plan = prepare_transfer(
+        **{**args, "record": record, "decision": decision, "source_check": check}
+    )
+    assert plan["requests"][0]["updateCells"]["fields"] == "userEnteredValue"
+    assert plan["decision"]["feedback"] == "Private formative analysis"
+    source.assert_current.assert_called_with(receipt)
+    connection.source_lane = "GRASS_SUMMATIVE"
+    connection.delivery_policy = "SCORE_AND_FEEDBACK"
+    with pytest.raises(GradebookError, match="AUTHENTICATED_SELECTION_CHANGED"):
+        check(plan["record"], plan["decision"], args["pin_binding"])
 
 
 @pytest.mark.parametrize("feedback", [None, ""])

@@ -27,6 +27,9 @@ MAX_PAGINATION_PAGES = 10000
 API_ROOT_REST: Final = "rest"
 API_ROOT_QUIZ: Final = "quiz"
 API_ROOT_GRAPHQL: Final = "graphql"
+# The Literal annotation helps typed callers. Also validate inputs from
+# dynamically loaded tools before creating a client or choosing a base URL.
+_SUPPORTED_API_ROOTS: Final[tuple[str, ...]] = (API_ROOT_REST, API_ROOT_QUIZ, API_ROOT_GRAPHQL)
 
 
 def _canvas_auth_headers(api_token: str) -> dict[str, str]:
@@ -549,7 +552,7 @@ async def make_canvas_request(
         )
         return RequestFailure("Invalid endpoint: '..' is not allowed in a request path", WriteOutcome.NOT_DISPATCHED)
 
-    if api_root not in (API_ROOT_REST, API_ROOT_QUIZ, API_ROOT_GRAPHQL):
+    if api_root not in _SUPPORTED_API_ROOTS:
         return {"error": f"Unsupported api_root: {api_root}"}
 
     if req_creds:

@@ -35,10 +35,10 @@ async def invoke(session: ClientSession, tool: str, arguments: dict[str, Any]) -
 
 
 @asynccontextmanager
-async def stdio_session(workspace: Path) -> AsyncIterator[tuple[ClientSession, str]]:
+async def stdio_session(workspace: Path, *flags: str) -> AsyncIterator[tuple[ClientSession, str]]:
     parameters = StdioServerParameters(
         command=sys.executable,
-        args=[str(SERVER), str(workspace / "destination"), str(workspace / "store")],
+        args=[str(SERVER), str(workspace / "destination"), str(workspace / "store"), *flags],
         cwd=workspace,
         env={
             "HOME": str(workspace),
@@ -221,3 +221,59 @@ async def test_grade_and_comment_commands_over_stdio(tmp_path: Path) -> None:
     (tmp_path / "stdio-proof.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"
     )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Private gradebook store requires POSIX")
+@pytest.mark.parametrize("enabled", (False, True))
+async def test_exact_score_profile_over_stdio(tmp_path: Path, enabled: bool) -> None:
+    destination = Destination(tmp_path / "destination")
+    destination.initialize()
+    store = Store(tmp_path / "store")
+    async with stdio_session(tmp_path, "--exact-score", *([] if enabled else ["--read-only"])) as (session, _):
+        tools = {tool.name for tool in (await session.list_tools()).tools}
+        expected = {
+            "get_canvas_gradebook", "preview_gradebook_changes", "prepare_gradebook_score_batch",
+            "get_gradebook_batch_status", "reconcile_gradebook_push",
+        }
+        if enabled:
+            expected |= {"authorize_gradebook_batch", "execute_gradebook_batch_chunk", "revoke_gradebook_batch"}
+        assert tools == expected
+        capture = await invoke(session, "get_canvas_gradebook", {"course": "core"})
+        base = store.load("snapshot", capture["snapshot_id"])
+        files = destination.write_inputs(store, base)
+        edits_filename = files["edits_filename"]
+        edits = store.read_edits(edits_filename)
+        args = {"course": "core", "snapshot_id": capture["snapshot_id"], "edits_filename": edits_filename}
+        for update in ({}, {"expected_edits_sha256": "0" * 64}, {"edits_filename": "grades.csv"}):
+            refused = await invoke(session, "preview_gradebook_changes", {**args, **update})
+            assert "error" in refused and refused["canvas_writes"] == 0
+        review = await invoke(session, "preview_gradebook_changes", {
+            **args, "expected_edits_sha256": digest(edits),
+        })
+        assert review["changes"] == 1 and review["canvas_writes"] == 0
+        prep = await invoke(session, "prepare_gradebook_score_batch", {
+            "course": "core", "review_id": review["review_id"],
+        })
+        assert prep["chunks"] == 1 and prep["publishing_available"] is enabled
+        assert {e["method"] for e in destination.requests()} == {"GET"}
+        if not enabled:
+            return
+        release_args = {"course": "core", "batch_id": prep["batch_id"], "chunk_index": 0}
+        early = await invoke(session, "execute_gradebook_batch_chunk", release_args)
+        assert "error" in early and {e["method"] for e in destination.requests()} == {"GET"}
+        auth = await invoke(session, "authorize_gradebook_batch", {
+            "course": "core", "batch_id": prep["batch_id"], "confirmation_token": prep["confirmation_token"],
+        })
+        assert auth["canvas_writes"] == 0
+        result = await invoke(session, "execute_gradebook_batch_chunk", release_args)
+        assert result["counts"] == {"verified": 1}
+        assert result["column_readback"] == "verified" and result["unexpected_differences"] == 0
+        again = await invoke(session, "execute_gradebook_batch_chunk", release_args)
+        assert again["column_receipt_id"] == result["column_receipt_id"]
+        events = destination.requests()
+        row = next(i for i, event in enumerate(events) if event["method"] == "PUT")
+        assert events[row]["path"] == SUBMISSION
+        assert events[row]["fields"] == {"submission": {"posted_grade": str(GRADE)}}
+        assert sum(e["method"] != "GET" for e in events) == 1
+        assert any(e["path"].endswith("/submissions") for e in events[row + 1:])
+        assert destination.read_submission()["score"] == GRADE

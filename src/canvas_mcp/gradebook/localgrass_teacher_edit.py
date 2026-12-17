@@ -122,6 +122,25 @@ class LocalGrAssEditConnection:
             shared_tool,
         )
 
+    def _bind_delivery(
+        self,
+        record: dict[str, Any],
+        selection: dict[str, Any],
+        *,
+        unit1: bool = False,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Keep the configured channel on both sides of the selection hash."""
+        if self.source_lane is not None:
+            _need(
+                not unit1 or self.source_lane == "GRASS_SUMMATIVE",
+                "DELIVERY_POLICY_CHANGED",
+            )
+            for value in (record, selection):
+                value.update(
+                    source_lane=self.source_lane, delivery_policy=self.delivery_policy
+                )
+        return record, selection
+
     def _project(
         self,
         snapshot: dict[str, Any],
@@ -148,7 +167,7 @@ class LocalGrAssEditConnection:
             score_units="CANVAS_POINTS",
             feedback=snapshot["decision"]["feedback"],
         )
-        return record, decision
+        return self._bind_delivery(record, decision)
 
     def _project_record(
         self,
@@ -291,13 +310,7 @@ class LocalGrAssEditConnection:
             score_units="CANVAS_POINTS",
             feedback=snapshot["decision"]["feedback"],
         )
-        if self.source_lane is not None:
-            _need(self.source_lane == "GRASS_SUMMATIVE", "DELIVERY_POLICY_CHANGED")
-            for value in (record, decision):
-                value.update(
-                    source_lane=self.source_lane, delivery_policy=self.delivery_policy
-                )
-        return record, decision
+        return self._bind_delivery(record, decision, unit1=True)
 
     def _project_unit1_record(
         self,

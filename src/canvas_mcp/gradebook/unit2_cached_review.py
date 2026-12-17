@@ -23,19 +23,42 @@ from .model import GradebookError, digest
 _MAXIMUM = 8 * 1024 * 1024
 _DRIVER = r"""
 import fs from 'node:fs';
+import {registerHooks} from 'node:module';
 const p=JSON.parse(fs.readFileSync(0,'utf8'));
-const dataURL=raw=>'data:text/javascript;base64,'+Buffer.from(raw).toString('base64');
-const formatter=Buffer.from(p.formatter,'base64'),fURL=dataURL(formatter);
-function rewrite(source,name,url){
+const formatter=Buffer.from(p.formatter,'base64');
+// The catalog and preparer import one another. Let Node link the cycle,
+// using only the verified byte snapshots, never sibling files on disk.
+const sources=new Map([
+  ['./compact_feedback.mjs',p.formatter],
+  ['./native_compact_input.mjs',p.adapter],
+  ['./prepare_compact_feedback.mjs',p.preparer],
+  ['./key_cue_catalog.mjs',p.key_cue_catalog],
+  ['./catalog_compact_feedback.mjs',p.catalog_compact_feedback],
+]);
+const builtins=new Set(['node:fs','node:path','node:crypto','node:url','node:util']);
+const prefix='unit2-pinned:';
+registerHooks({
+  resolve(name,context,next){
+    if(builtins.has(name))return next(name,context);
+    if(!sources.get(name))throw Error('UNPINNED_MODULE');
+    return {url:prefix+name,shortCircuit:true};
+  },
+  load(url,context,next){
+    if(builtins.has(url))return next(url,context);
+    const raw=url.startsWith(prefix)&&sources.get(url.slice(prefix.length));
+    if(!raw)throw Error('UNPINNED_MODULE');
+    return {format:'module',source:Buffer.from(raw,'base64'),shortCircuit:true};
+  },
+});
+function requireImport(raw,name){
+ const source=Buffer.from(raw,'base64').toString('utf8');
  const pattern=new RegExp("(['\"])\\.\\/"+name.replaceAll('.','\\.')+"\\1",'g');
  if([...source.matchAll(pattern)].length!==1)throw Error('EXACT_SINGLE_IMPORT_REQUIRED');
- return source.replace(pattern,JSON.stringify(url));
 }
-const adapter=rewrite(Buffer.from(p.adapter,'base64').toString('utf8'),'compact_feedback.mjs',fURL);
-let preparer=Buffer.from(p.preparer,'base64').toString('utf8');
-preparer=rewrite(preparer,'native_compact_input.mjs',dataURL(adapter));
-preparer=rewrite(preparer,'compact_feedback.mjs',fURL);
-const owner=await import(dataURL(preparer));
+requireImport(p.adapter,'compact_feedback.mjs');
+requireImport(p.preparer,'native_compact_input.mjs');
+requireImport(p.preparer,'compact_feedback.mjs');
+const owner=await import('./prepare_compact_feedback.mjs');
 const prepared=owner.prepareCompactFeedback(p.bundle,{reviewSnapshot:p.review,formatterBytes:formatter,
  contractBytes:Buffer.from(p.contract_bytes,'base64')});
 process.stdout.write(JSON.stringify({input:prepared.input,output:prepared.output,receipt:prepared.receipt,
@@ -80,6 +103,8 @@ class CanonicalFiles:
     contract: FilePin
     node_path: Path
     preparer: FilePin | None = None
+    key_cue_catalog: FilePin | None = None
+    catalog_compact_feedback: FilePin | None = None
 
 
 def _need(value: bool, code: str) -> None:
@@ -241,6 +266,10 @@ def qualify_cached_review(
         "bundle": bundle,
         "review": review,
     }
+    for name in ("key_cue_catalog", "catalog_compact_feedback"):
+        dependency = getattr(code, name)
+        if dependency is not None:
+            payload[name] = base64.b64encode(read(dependency, False)).decode("ascii")
     try:
         encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode(
             "utf-8"

@@ -63,7 +63,8 @@ class LocalGrAssProposalEditConnection(LocalGrAssEditConnection):
             "UNAPPROVED_PROPOSAL_REQUIRED",
         )
         payload = snapshot["payload"]
-        if payload.get("result_kind") == "GRASS_UNIT1_VERIFIED_OWNER_RESULT_V1":
+        unit1 = payload.get("result_kind") == "GRASS_UNIT1_VERIFIED_OWNER_RESULT_V1"
+        if unit1:
             _need(
                 isinstance(self.source, authority.AuthenticatedUnit1ProposalSource),
                 "UNIT1_PROPOSAL_SOURCE_REQUIRED",
@@ -99,7 +100,7 @@ class LocalGrAssProposalEditConnection(LocalGrAssEditConnection):
             score_units="CANVAS_POINTS",
             feedback=payload["feedback"],
         )
-        return record, proposal
+        return self._bind_delivery(record, proposal, unit1=unit1)
 
     def prepare(
         self,

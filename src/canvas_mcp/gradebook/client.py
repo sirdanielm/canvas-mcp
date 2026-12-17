@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -15,6 +16,56 @@ SNAPSHOT_TIMEOUT_SECONDS = 120
 
 class GradebookError(Exception):
     """Safe operational error: never include Canvas bodies or credentials."""
+
+
+# Parse each field before a relation-keyed mapping can discard duplicate links.
+# A comma can occur inside the target or a quoted parameter.
+_LINK_TARGET = re.compile(r"[ \t]*<([^<>\x00-\x20\x7f]+)>[ \t]*")
+_TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
+_LINK_PARAMETER = re.compile(
+    rf';[ \t]*({_TOKEN})[ \t]*=[ \t]*({_TOKEN}|"(?:[^"\\\r\n]|\\.)*")[ \t]*'
+)
+_RELATIONS = re.compile(r"[a-z][a-z0-9.-]*(?: +[a-z][a-z0-9.-]*)*", re.ASCII | re.IGNORECASE)
+
+
+def pagination_links(response: httpx.Response) -> dict[str, str]:
+    """Return unambiguous Canvas page directions or hold the entire read."""
+    links: dict[str, str] = {}
+    invalid = "Canvas pagination link is malformed or unsupported."
+    for field in response.headers.get_list("link"):
+        offset = 0
+        while True:
+            target = _LINK_TARGET.match(field, offset)
+            if not target:
+                raise GradebookError(invalid)
+            offset = target.end()
+            relations = None
+            while parameter := _LINK_PARAMETER.match(field, offset):
+                offset = parameter.end()
+                name, value = parameter.groups()
+                if name.lower() == "anchor":
+                    # A different link context cannot establish this page's successor.
+                    raise GradebookError(invalid)
+                if name.lower() == "rel":
+                    value = value.removeprefix('"').removesuffix('"')
+                    if relations is not None or not _RELATIONS.fullmatch(value):
+                        raise GradebookError(invalid)
+                    relations = value.lower().split()
+            if not relations:
+                raise GradebookError(invalid)
+            for relation in relations:
+                if relation == "previous":
+                    relation = "prev"
+                if relation in {"next", "prev"}:
+                    if relation in links:
+                        raise GradebookError("Canvas pagination direction is ambiguous.")
+                    links[relation] = target[1]
+            if offset == len(field):
+                break
+            if field[offset] != ",":
+                raise GradebookError(invalid)
+            offset += 1
+    return links
 
 
 class GradebookClient:
@@ -106,9 +157,14 @@ class GradebookClient:
                 expected.path,
             ) or parsed.fragment:
                 raise GradebookError("Canvas pagination changed origin or endpoint.")
-            if url in seen:
+            # Include initial parameters and HTTPX escaping in the loop check.
+            try:
+                request_url = str(self.http.build_request("GET", url, params=params).url)
+            except (httpx.InvalidURL, ValueError):
+                raise GradebookError("Canvas pagination link is invalid.") from None
+            if request_url in seen:
                 raise GradebookError("Canvas pagination repeated a page.")
-            seen.add(url)
+            seen.add(request_url)
             response = await self._get(url, params)
             params = None
             try:
@@ -118,10 +174,13 @@ class GradebookClient:
             if not isinstance(page, list) or any(not isinstance(r, dict) for r in page):
                 raise GradebookError("Canvas returned an unexpected page shape.")
             records.extend(page)
-            next_url = response.links.get("next", {}).get("url")
+            next_url = pagination_links(response).get("next")
             if not next_url:
                 return records
-            url = urljoin(url, next_url)
+            try:
+                url = urljoin(url, next_url)
+            except ValueError:
+                raise GradebookError("Canvas pagination link is invalid.") from None
         raise GradebookError("Canvas pagination exceeded the safety limit.")
 
     async def snapshot(self, course_id: str) -> dict[str, Any]:

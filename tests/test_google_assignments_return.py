@@ -363,6 +363,14 @@ def test_cli_reports_only_codes_and_rejects_nonprivate_input(
         "provider": "RETURN_ACKNOWLEDGED",
         "canvas": "EXACT_POSTED",
     }
+    value["requested_action"] = "SCORE_AND_FEEDBACK"
+    path.write_text(json.dumps(value), encoding="utf-8")
+    assert main([str(path)]) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "disposition": "RECONCILE_NO_REPLAY",
+        "provider": "SEPARATE_FEEDBACK_REVIEW_REQUIRED",
+        "canvas": "NOT_CHECKED",
+    }
     link = tmp_path / "symlink"
     link.symlink_to(path)
     assert main([str(link)]) == 2
@@ -389,3 +397,50 @@ def test_reconfigured_placement_cannot_route_around_an_uncertain_send() -> None:
         "provider": "PRIOR_INTENT_OWNER_CHANGED",
         "canvas": "NOT_CHECKED",
     }
+
+
+@pytest.mark.parametrize(
+    ("phase", "expected"),
+    [
+        ("NO_PRIOR_INTENT", "HOLD_UNSUPPORTED_RELEASE_ACTION"),
+        ("INTENT_RECORDED", "RECONCILE_NO_REPLAY"),
+        ("SEND_UNKNOWN", "RECONCILE_NO_REPLAY"),
+        ("RETURN_ACKNOWLEDGED", "RECONCILE_NO_REPLAY"),
+    ],
+)
+@pytest.mark.parametrize(
+    "action", ["GOOGLE_ASSIGNMENTS_RETURN_FEEDBACK_ONLY", "SCORE_AND_FEEDBACK", None]
+)
+def test_score_only_checker_rejects_other_actions(
+    phase: str, expected: str, action: str | None
+) -> None:
+    value = packet(phase=phase, result=phase == "RETURN_ACKNOWLEDGED")
+    value["requested_action"] = action
+    assert evaluate(value) == {
+        "disposition": expected,
+        "provider": "SEPARATE_FEEDBACK_REVIEW_REQUIRED",
+        "canvas": "NOT_CHECKED",
+    }
+
+
+def test_explicit_score_only_preserves_the_v1_default() -> None:
+    for value in (packet(), packet(phase="RETURN_ACKNOWLEDGED", result=True)):
+        assert evaluate(
+            {**value, "requested_action": "GOOGLE_ASSIGNMENTS_RETURN_SCORE_ONLY"}
+        ) == evaluate(value)
+
+
+def test_conflicting_journal_precedes_action_and_placement_routing() -> None:
+    value = packet()
+    value["requested_action"] = "SCORE_AND_FEEDBACK"
+    value["journal"]["intent_ref"] = "d" * 64
+    value["owner_observation"]["grading_owner"] = "CANVAS_SPEEDGRADER"
+    assert evaluate(value)["provider"] == "CONFLICTING_JOURNAL"
+
+
+def test_unsupported_action_cannot_route_to_speedgrader() -> None:
+    value = packet()
+    value["owner_observation"]["grading_owner"] = "CANVAS_SPEEDGRADER"
+    assert evaluate(value)["disposition"] == "USE_STANDARD_SPEEDGRADER_REVIEW"
+    value["requested_action"] = "SCORE_AND_FEEDBACK"
+    assert evaluate(value)["disposition"] == "HOLD_UNSUPPORTED_RELEASE_ACTION"
