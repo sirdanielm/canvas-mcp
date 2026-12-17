@@ -4,6 +4,7 @@ import copy
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -280,6 +281,40 @@ def proposal_configured(proposal_owner, tmp_path):
     from test_localgrass_application import configured_source
 
     return configured_source(proposal_owner, tmp_path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "lane, policy, fields",
+    [
+        ("SDMGRASS_FORMATIVE", "SCORE_ONLY", "userEnteredValue"),
+        ("GRASS_SUMMATIVE", "SCORE_AND_FEEDBACK", "userEnteredValue,note"),
+    ],
+)
+async def test_pinned_proposal_keeps_delivery_policy(
+    proposal_configured: tuple[Any, ...], lane: str, policy: str, fields: str
+) -> None:
+    from canvas_mcp.gradebook import localgrass_application as application
+
+    c, value, path, kwargs, owners = proposal_configured
+    value.update(source_lane=lane, delivery_policy=policy)
+    path.write_bytes(json.dumps(value, sort_keys=True).encode())
+    owner = application.build_owner_factory(*owners(), **kwargs())(
+        c.domain.token, c.domain.csrf
+    )
+    prepared = await owner.prepare()
+    plan = c.store.load("review", prepared["plan_id"])
+    transfer = plan["transfer"]
+    assert transfer["requests"][0]["updateCells"]["fields"] == fields
+    for selection in (transfer["record"], transfer["proposal"]):
+        assert selection["source_lane"] == lane
+        assert selection["delivery_policy"] == policy
+    assert plan["approval_state"] == "UNAPPROVED"
+    assert transfer["proposal"]["academic_accepted"] is False
+    assert transfer["score_delivery_authorized"] is False
+    assert transfer["comment_delivery_authorized"] is False
+    assert prepared["publication_allowed"] is False
+    assert c.calls["posts"] == []
 
 
 @pytest.mark.asyncio
