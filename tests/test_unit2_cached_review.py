@@ -108,7 +108,9 @@ export function prepareCompactFeedback() {
         entry["path"] for entry in result["readset"]
     }
     # Even an adjacent file with the exact expected name is not an authority.
-    (tmp_path / "key_cue_catalog.mjs").write_text("export const cue='fixture';")
+    (tmp_path / "key_cue_catalog.mjs").write_text(
+        "export const cue='fixture';", encoding="utf-8"
+    )
     with pytest.raises(
         GradebookError, match="^UNIT2_CACHED_NATIVE_QUALIFICATION_HELD$"
     ):
