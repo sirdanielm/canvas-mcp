@@ -92,10 +92,12 @@ from unavailable evidence. Keep writes in the existing approved routes.
 - Preserve each increment in a reviewed GitHub PR. Verify required checks
   against the exact revision and read back merged source. Record which
   version each profile exposes separately from source status.
-- Before any live use, confirm institutional authorization and the
-  [Instructure API Policy](https://www.instructure.com/policies/canvas-api-policy),
-  including section 3(j). Coordinate any separately authorized installation at
-  an idle checkpoint with rollback and fresh tool-list verification.
+- Before connecting to live Canvas, confirm that your institution authorizes
+  the intended use and that Instructure authorizes both the API use and this
+  MCP deployment. Check sections 3(a) and 3(j) of the
+  [Instructure API Policy](https://www.instructure.com/policies/canvas-api-policy).
+  Coordinate any separately authorized installation at an idle checkpoint
+  with rollback and fresh tool-list verification.
 
 **Final acceptance** is a short task-by-task comparison of MCP coverage,
 remaining browser steps, and observed time or request savings. Distinguish
