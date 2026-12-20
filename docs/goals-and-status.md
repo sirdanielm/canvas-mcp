@@ -270,6 +270,22 @@ after an idle restart. For a new session, use the
 These checks establish neither a new scheduled run nor delivery of a grade
 or comment. Verify those outcomes from the relevant operation receipts.
 
+### December 17 source checkpoint
+
+[Gradebook pagination and comment checks](https://github.com/sirdanielm/canvas-mcp/pull/122)
+and [operator guidance](https://github.com/sirdanielm/canvas-mcp/pull/123)
+landed on December 15. [PR 124](https://github.com/sirdanielm/canvas-mcp/pull/124)
+preserved score-only EDIT selections and added support for pinned catalog
+helpers during [offline Unit 2 replay](operational-source-boundaries.md).
+[PR 125](https://github.com/sirdanielm/canvas-mcp/pull/125) brought
+`feature/sdm-authoring` to the same file tree as fork `main` at `317a7c3`.
+The branches retain different histories. Verify each installed profile
+separately before relying on these fixes.
+
+The [upstream integration and educator tool plan](../CANVAS-MCP-WORK-ORDER.md)
+is paused. Its first step requires a new operator request. The trial merge
+identified 30 conflicted paths and left the fork and upstream separate.
+
 ## Next work and ownership
 
 | Lane | Owner and next proof |
