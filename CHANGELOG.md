@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep the configured source lane and delivery policy on both the LocalGrAss
+  EDIT selection and its record. This preserves score-only handling for
+  formative work. Unit 1 owner results still require the summative lane.
+- Load the optional Unit 2 catalog helpers from individually pinned module
+  bytes during cached replay. Missing or changed dependencies stop replay.
+  A successful preview still requires assignment review.
+
 - Follow case-insensitive and multi-relation Canvas pagination links during
   gradebook reads. Stop on ambiguous, malformed or repeated continuations.
   Exact comment checks reject paginated evidence before claiming full coverage.
