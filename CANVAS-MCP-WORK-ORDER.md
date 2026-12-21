@@ -102,3 +102,39 @@ from unavailable evidence. Keep writes in the existing approved routes.
 **Final acceptance** is a short task-by-task comparison of MCP coverage,
 remaining browser steps, and observed time or request savings. Distinguish
 fixture-tested, merged, installed and live-verified behavior.
+
+## GrAss 3.0 alignment — December 20, 2026
+
+This clarification applies to the existing orders 1–4 above; it is not a
+new controller or a resume of paused operations. Canvas remains the source
+and destination observation owner, not the academic decision engine.
+
+- **Intake (orders 1–3):** preserve the exact accepted attachment revision,
+  digest, available pages and authenticated attempt binding. Missing academic
+  association must not prevent private document registration or blind local
+  evidence extraction by the receiving owner. Unknown or ambiguous identity,
+  incomplete inventory and stale captures remain explicit holds. An optional
+  model is never required for registration or controller progress.
+- **Handoff (orders 2–4):** consume only the designated academic owner's
+  reconciled assignment result for a uniquely matched learner/attempt. Other
+  local or Sheet observations are inputs, not independent grade records.
+  Preserve typed zero, missing, excused, teacher-protected and conflicting
+  states; a newer source clock must not override teacher authority. Share
+  aggregate coverage and independently verified readback status only through
+  the existing reporting boundary; never send source bytes, private locators,
+  identity crosswalks or grades to a public dashboard or GitHub.
+- **Delivery (orders 1 and 4):** qualification uses the existing protected
+  GET/EDIT and receipt routes. Preview before a separately authorized exact
+  destination write; distinguish academic publication from Canvas delivery.
+  Reconcile uncertain acknowledgments independently before retry. No grading
+  rerun, provider call, or destination write is authorized by reporting.
+
+Add a fictional integration fixture to order 4 when implementation is resumed:
+partial pagination, changed bytes/attempt, an overlapping local + Sheet result,
+a protected score, a genuine zero, and an interrupted delivery receipt. Expect
+complete admitted-source accounting, no duplicate resolved learner, protection
+preserved, and no unexpected writes. A read-only handoff/receipt can be checked
+without the Mac running if the approved cloud source is available. Local-only
+work remains durable and can sync later. Record exact source revision, fixture
+results, installed profile and actual readback separately. Preserve the existing
+pause, authorization boundaries and upstream integration order.
