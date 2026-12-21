@@ -69,6 +69,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### SDM fork maintenance
 
+- Clarified the [paused Canvas work orders](CANVAS-MCP-WORK-ORDER.md) and
+  [handoff responsibilities](docs/goals-and-status.md#paused-work-orders).
+  The proposed GrAss 3.0 checks cover evidence custody, teacher protections
+  and interrupted delivery. Historical queue entries do not restart work.
 - [Two-course readback](docs/formative-cycle-readback.md) verifies existing
   gradebook and archive evidence. Each attachment must match its SHA-256 and
   any supplied provider checksums. A mismatch holds the affected component.
