@@ -2,9 +2,10 @@
 
 The aim is dependable grading support that saves teacher time while preserving
 original evidence, academic policy and teacher control. This page owns the SDM
-agenda and capability summary; linked guides own procedures. The current scoped
-work order determines assignments; d0t coordinates work in its queue. Detailed
-case history, spending, installed pins and readback receipts stay private.
+agenda and capability summary. Linked guides own procedures. The operator’s
+current request determines the work. d0t records handoffs and coordinates
+with the original owners. Queue entries are historical records. Detailed case
+history, spending, installed pins and readback receipts stay private.
 
 ## Priorities
 
@@ -282,9 +283,18 @@ helpers during [offline Unit 2 replay](operational-source-boundaries.md).
 The branches retain different histories. Verify each installed profile
 separately before relying on these fixes.
 
-The [upstream integration and educator tool plan](../CANVAS-MCP-WORK-ORDER.md)
-is paused. Its first step requires a new operator request. The trial merge
-identified 30 conflicted paths and left the fork and upstream separate.
+### Paused work orders
+
+[PR 126](https://github.com/sirdanielm/canvas-mcp/pull/126) recorded the
+[upstream integration and educator tool plan](../CANVAS-MCP-WORK-ORDER.md).
+The earlier trial merge identified 30 conflicted paths and left the fork
+and upstream separate. Start order 1 only on a new operator request.
+
+The proposed GrAss 3.0 fixture in order 4 covers overlapping evidence and
+an interrupted delivery receipt. The academic owner reconciles one result
+per learner and attempt. Canvas MCP protects teacher decisions and checks
+the destination before any retry. Record fixture results, installation
+and destination readback separately.
 
 ## Next work and ownership
 
@@ -296,7 +306,7 @@ identified 30 conflicted paths and left the fork and upstream separate.
 | Private Canvas library and curriculum joins | Canvas owner verifies captures, retained bytes, reuse and accepted-capture promotion. LocalGrAss owns aggregate assignment lookup and downstream intake; curriculum joins use verified course/assignment IDs. |
 | Formative intake and participation | CanvasMCP admits archive/attempt and grading route; sdmGrAss supplies optional Sheet enrichment; LocalGrAss supplies qualified local evidence. Keep protected holds and reuse exactly bound prior results. |
 | Target integrity and delivery | Canvas owner preserves GET/EDIT, teacher fields, attempts and once history; resume the [transfer sequence](teacher-edit-transfer.md#activation-agenda-and-restart-sequence) at its first unfinished gate. |
-| Coordination | d0t coordinates its queue and owners; direct user-directed work can proceed within its scope. Source or documentation changes alone do not establish runtime state. |
+| Coordination | Follow the current request and the [integration ownership guide](grass-workflow-integration.md). Keep past queue entries for recovery. They never trigger automatic refill or dispatch. |
 
 Use the [Unit 2 domain contract](https://github.com/sirdanielm/GrAss/blob/main/docs/UNIT2_TEST_GRADING.md)
 for forms, keys and policy, [integration boundaries](grass-workflow-integration.md)
