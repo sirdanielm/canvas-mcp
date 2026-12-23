@@ -140,7 +140,7 @@ checkout:
 
 ```sh
 uv sync --frozen --group dev --extra local-keychain
-.venv/bin/python scripts/install_gradebook_connection.py --upgrade
+.venv/bin/python scripts/install_gradebook_connection.py --upgrade --release-evidence /private/path/release-evidence.json
 .venv/bin/python scripts/sdm_gradebook_launcher.py --snapshot core
 ```
 
@@ -150,6 +150,9 @@ only the origin is saved in `~/.config/canvas-authoring/connection.json`.
 The configured FCPS classes require `https://fcps.instructure.com` and confirmed
 `manage_grades` permission. Never put credentials in tool arguments or worksheets.
 
+The installer first requires the exact clean-revision offline qualification and
+independent review evidence described in [local release gate](local-gradebook-release-gate.md).
+A missing or invalid record is refused before touching the configuration.
 The installer requires an existing Codex configuration, backs it up privately
 and refuses unknown customizations. Review paths in `config/sdm-gradebook.toml.example`.
 Default installation does not enable publication. Reconnect only the affected
@@ -302,7 +305,7 @@ source merge does not install or activate them.
 
 For an authorized installation update, add the matching batch client entries
 with `.venv/bin/python scripts/install_gradebook_connection.py --upgrade
---add-batch-controls`, then reconnect the affected idle connection through its
+--add-batch-controls --release-evidence /private/path/release-evidence.json`, then reconnect the affected idle connection through its
 supported lifecycle. Preserve existing operations before reconnecting. The
 installer retains the existing `--enable-push`/`--enable-comments` settings;
 adding batch controls enables neither channel. Without channel enablement the

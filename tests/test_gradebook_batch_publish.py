@@ -554,3 +554,21 @@ async def test_exact_profile_has_no_legacy_spreadsheet_review_entry(tmp_path, sn
     with pytest.raises(GradebookError):
         await strict.prepare_scores("12", review_id)
     assert state["puts"] == []
+
+
+async def test_class_sized_review_is_not_a_chunk_limit(tmp_path, snapshot, monkeypatch):
+    """159 fictional proposals, one genuine never-lower hold, seven chunks."""
+    clock = [1000.0]
+    monkeypatch.setattr("canvas_mcp.gradebook.ledger.time.time", lambda: clock[0])
+    batches, state, _, review_id = make_system(tmp_path, snapshot, 159, {"101": 5})
+    preview = await approved(batches, review_id)
+    assert preview["held"] == 1 and preview["chunks"] == 7
+    for index in range(preview["chunks"]):
+        result = await batches.execute_chunk("12", preview["batch_id"], index)
+        assert result["counts"] == {"verified": 25 if index < 6 else 8}
+        clock[0] += 100
+    assert set(state["puts"]) == {str(uid) for uid in range(102, 260)}
+    assert len(state["puts"]) == 158
+    # A duplicate request for a completed chunk is receipt readback, not a send.
+    assert await batches.execute_chunk("12", preview["batch_id"], 6) == result
+    assert len(state["puts"]) == 158
