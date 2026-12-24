@@ -9,10 +9,15 @@ history, spending, installed pins and readback receipts stay private.
 
 ## Priorities
 
-After repository maintenance, prioritize a functioning Unit 3 test grader
-pipeline: qualify real intake, reuse saved stages and verify the receiving
-result through the existing owners. Admit each source, form, policy, identity
-and attempt through its current qualification path.
+The [seven engineering milestones](https://github.com/sirdanielm/LocalGrAss/blob/main/docs/architecture/grass3/README.md) define the shared product
+direction. Current priority is the existing GrAss provider replacement and
+real send/restart proof; Canvas MCP continues as the source/attempt and
+separately approved delivery owner, not a competing reader or grader.
+For milestone 7, verified student/assignment/attempt records and selected
+results must support every aggregate. Keep Infinite Campus official for
+semester reporting; Canvas remains authoritative for its submission/attempt
+and posted Canvas records. Preserve exact existing decisions/readbacks.
+
 
 Continue proving the Unit 2 Sheet and local grading routes, advancing Unit 1
 and CER under their own source, form and policy contracts, and continuing
