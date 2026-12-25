@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- Clarify the [current engineering responsibilities](docs/goals-and-status.md#priorities):
+  source and attempt custody, protected delivery, and transaction-backed
+  Evidence Store/Atlas projection. [#128](https://github.com/sirdanielm/canvas-mcp/pull/128)
+  remains a draft; its six required hosted checks must not be represented
+  as passing based on local tests. No installer or permission change.
+
 ### Fixed
 
 - Keep the configured source lane and delivery policy on both the LocalGrAss
