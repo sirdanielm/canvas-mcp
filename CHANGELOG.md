@@ -61,6 +61,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Import [upstream local-export protection (PR 648)](https://github.com/vishalsachdev/canvas-mcp/pull/648):
+  on macOS/Linux peer-review reports and datasets and the student anonymization
+  map are saved through a new mode-0600 text file and atomic replacement. Refuse
+  symlink and non-writable or non-regular destinations; a failed save retains the
+  previous file, and a new anonymization-map directory is mode 0700. Markdown/CSV
+  report save failures are explicit. Inherited ACLs are not changed; Windows
+  retains the existing in-place file behavior with symlink refusal only. No
+  change to HTTP-local-export rejection, write authority, or installed runtime.
+
 - Raised the dependency floors and lock to `dnspython 2.9.2` for
   [CVE-2026-128089](https://github.com/rthalley/dnspython/security/advisories/GHSA-vvf4-9x63-8xvv)
   and `opentelemetry-api 1.45.2` for
