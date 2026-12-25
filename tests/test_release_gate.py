@@ -75,9 +75,9 @@ def example_evidence(revision):
 def invocation(tmp_path, checkout):
     root, revision = checkout
     config = tmp_path / "config.toml"
-    config.write_text('[mcp_servers.other]\ncommand = "unchanged"\n')
+    config.write_text('[mcp_servers.other]\ncommand = "unchanged"\n', encoding="utf-8")
     evidence_path = tmp_path / "evidence.json"
-    evidence_path.write_text(json.dumps(example_evidence(revision)))
+    evidence_path.write_text(json.dumps(example_evidence(revision)), encoding="utf-8")
     base = [
         sys.executable,
         str(root / "scripts/install_gradebook_connection.py"),
@@ -104,7 +104,7 @@ def test_no_evidence_rejects_before_configuration_or_backup(invocation):
 )
 def test_invalid_candidate_holds_every_install_mode(invocation, operation, defect):
     config, path, base, root = invocation
-    evidence = json.loads(path.read_text())
+    evidence = json.loads(path.read_text(encoding="utf-8"))
     if defect == "changed_commit":
         evidence["tested_revision"] = "a" * 40
     elif defect == "skip":
@@ -114,8 +114,10 @@ def test_invalid_candidate_holds_every_install_mode(invocation, operation, defec
     elif defect == "stale_review":
         evidence["independent_review"]["source_revision"] = "b" * 40
     else:
-        (root / "unexpected_source.py").write_text("# untracked checkout change")
-    path.write_text(json.dumps(evidence))
+        (root / "unexpected_source.py").write_text(
+            "# untracked checkout change", encoding="utf-8"
+        )
+    path.write_text(json.dumps(evidence), encoding="utf-8")
     before = config.read_bytes()
     result = subprocess.run(
         [*base, "--release-evidence", str(path), *operation],
@@ -134,7 +136,7 @@ def test_matching_fixture_evidence_admits_existing_safe_installer(invocation):
         [*base, "--release-evidence", str(path)], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
-    entries = tomllib.loads(config.read_text())["mcp_servers"]
+    entries = tomllib.loads(config.read_text(encoding="utf-8"))["mcp_servers"]
     assert entries["other"] == {"command": "unchanged"}
     assert "--enable-push" not in entries["canvas-gradebook"]["args"]
     assert "--enable-comments" not in entries["canvas-gradebook"]["args"]
