@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import tempfile
 import tomllib
 from pathlib import Path
@@ -273,7 +274,16 @@ if __name__ == "__main__":
         action="store_true",
         help="Add reviewed batch tools while retaining existing score/comment enablement",
     )
+    parser.add_argument(
+        "--release-evidence", type=Path, required=True,
+        help="Private exact-revision qualification record from scripts/release_gate.py",
+    )
     args = parser.parse_args()
+    from release_gate import require_release_evidence
+    try:
+        require_release_evidence(args.release_evidence, ROOT)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        parser.error(f"Release qualification refused: {error}")
     if args.add_get_controls and args.add_batch_controls:
         parser.error("Choose one control update per invocation")
     print(
