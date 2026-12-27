@@ -1347,7 +1347,8 @@ Grade a student submission using a rubric.
 Both Python grading tools require an ungraded, non-excused first submission.
 Use every criterion in the assignment rubric, including zero-point scores.
 A missing or duplicate record, existing grade or later attempt requires review.
-Check group, moderated and anonymous grading separately. After a write,
+The assignment must explicitly show that it is published, individual,
+unmoderated and non-anonymous. Missing settings stop the request. After a write,
 the tools compare the submission with the requested score and check an
 explicit overall comment. If a write is uncertain, check Canvas before
 any further action.

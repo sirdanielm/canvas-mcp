@@ -17,12 +17,16 @@ READ = "/api/v1/courses/1/students/submissions"
 ASSIGNMENT = "/api/v1/courses/1/assignments/2"
 BULK = "bulk_grade_submissions"
 RUBRIC = "grade_with_rubric"
+INDIVIDUAL = {
+    "id": 2, "course_id": 1, "published": True, "group_category_id": None,
+    "moderated_grading": False, "anonymous_grading": False,
+}
 
 
 def ungraded(uid: int = 3, **fields: Any) -> dict[str, Any]:
     return {
         "assignment_id": 2, "user_id": uid, "score": None, "grade": None,
-        "assignment": {"id": 2, "course_id": 1}, "submission_comments": [],
+        "assignment": dict(INDIVIDUAL), "submission_comments": [],
         "excused": False, "workflow_state": "submitted", "attempt": 1, **fields,
     }
 
@@ -51,7 +55,7 @@ async def run(
     def handle(req: httpx.Request) -> httpx.Response:
         requests.append(req)
         if req.method == "GET" and req.url.path == ASSIGNMENT:
-            return httpx.Response(200, json={"id": 2, "course_id": 1, "use_rubric_for_grading": True, "rubric": [{"id": "a"}]})
+            return httpx.Response(200, json={**INDIVIDUAL, "use_rubric_for_grading": True, "rubric": [{"id": "a"}]})
         if req.method == "GET" and req.url.path == READ:
             page = int(req.url.params.get("page", "1"))
             rows = pages[page - 1]
@@ -238,10 +242,11 @@ async def test_bad_rubric_cannot_append_comment(requests: list[httpx.Request], a
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool", [BULK, RUBRIC])
 @pytest.mark.parametrize("fields", [
-    {"assignment": None}, {"assignment": {"id": 2, "course_id": 9}},
-    {"assignment": {"id": 2, "course_id": 1, "group_category_id": 7}},
-    {"assignment": {"id": 2, "course_id": 1, "moderated_grading": True}},
-    {"assignment": {"id": 2, "course_id": 1, "anonymous_grading": True}},
+    {"assignment": None}, {"assignment": {**INDIVIDUAL, "course_id": 9}},
+    {"assignment": {**INDIVIDUAL, "group_category_id": 7}},
+    {"assignment": {**INDIVIDUAL, "moderated_grading": True}},
+    {"assignment": {**INDIVIDUAL, "anonymous_grading": True}},
+    {"assignment": {**INDIVIDUAL, "published": False}},
     {"assignment_visible": False}, {"in_closed_grading_period": True},
     {"rubric_assessment": {"a": {"points": 0}}}, {"redo_request": True},
 ])
@@ -306,3 +311,16 @@ async def test_matching_put_and_get_must_also_match_requested_grade(
     text = await run(requests, BULK, [[ungraded()]], grades={"3": {"grade": requested}})
     assert "UNKNOWN" in text and "Graded:  1" not in text
     assert [req.method for req in requests] == ["GET", "PUT", "GET"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", [BULK, RUBRIC])
+@pytest.mark.parametrize("absent", ["group_category_id", "published", "moderated_grading", "anonymous_grading"])
+async def test_incomplete_assignment_settings_stop_before_write(
+    requests: list[httpx.Request], tool: str, absent: str,
+) -> None:
+    assignment = {k: v for k, v in INDIVIDUAL.items() if k != absent}
+    text = await run(requests, tool, [[ungraded(assignment=assignment)]])
+    assert any(req.url.path == READ for req in requests)
+    assert all(req.method == "GET" for req in requests)
+    assert text.startswith("Error:")

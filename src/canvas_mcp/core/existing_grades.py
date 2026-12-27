@@ -64,11 +64,11 @@ def supported_assignment(row: Any, course_id: str | int, assignment_id: str) -> 
         and "error" not in row
         and _id(row.get("id")) == _id(assignment_id) is not None
         and _id(row.get("course_id")) == _id(course_id) is not None
-        and row.get("group_category_id") is None
+        and "group_category_id" in row and row["group_category_id"] is None
         and row.get("has_sub_assignments", False) is False
-        and row.get("moderated_grading", False) is False
-        and row.get("anonymous_grading", False) is False
-        and row.get("published", True) is True
+        and row.get("moderated_grading") is False
+        and row.get("anonymous_grading") is False
+        and row.get("published") is True
     )
 
 

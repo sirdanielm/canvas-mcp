@@ -20,7 +20,8 @@ async def call_grade(bulk, assignment, response, dry_run=False):
                 return response
             if "/submissions/" in url:
                 return {"assignment_id": 2, "user_id": 3, "attempt": 1, **response}
-            return {"id": 2, "course_id": 1, **assignment}
+            return {"id": 2, "course_id": 1, "published": True, "group_category_id": None,
+                    "anonymous_grading": False, "moderated_grading": False, **assignment}
         req.side_effect = handle
         args = {'course_identifier': '1', 'assignment_id': '2'}
         assessment = {'a': {'points': 5}, 'b': {'points': 9}}

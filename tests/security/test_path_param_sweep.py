@@ -158,7 +158,8 @@ def _handler(request: httpx.Request) -> httpx.Response:
     body: dict[str, Any] = {"id": int(last) if last.isdigit() else 7, "user_id": 7,
                             "workflow_state": "completed", "use_rubric_for_grading": True}
     if parent == "assignments" and last.isdigit() and parts[-4] == "courses":
-        body.update(course_id=parts[-3], rubric=[{"id": "c1"}])
+        body.update(course_id=parts[-3], rubric=[{"id": "c1"}], group_category_id=None,
+                    published=True, anonymous_grading=False, moderated_grading=False)
     if parent == "submissions" and last.isdigit():
         body["user_id"] = int(last)
     if parent == "courses" and last.isdigit():
