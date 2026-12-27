@@ -322,6 +322,12 @@ def test_qualification_retains_checked_report(tmp_path, checkout, monkeypatch, c
 
 
 def test_local_stage_events(capsys):
+    def run_qualification(error: BaseException | None) -> None:
+        with gate.local_stage("QUALIFY") as state:
+            if error is not None:
+                raise error
+            state.update(readback_state="VERIFIED", coverage={"passed": 1})
+
     with pytest.raises(ValueError, match="Missing release stage readback"):
         with gate.local_stage("INSTALL"):
             pass
@@ -334,16 +340,11 @@ def test_local_stage_events(capsys):
         ("COMPLETE", None),
     ):
         if error is None:
-            with gate.local_stage("QUALIFY") as state:
-                state.update(readback_state="VERIFIED", coverage={"passed": 1})
+            run_qualification(None)
         else:
-            try:
-                with gate.local_stage("QUALIFY"):
-                    raise error
-            except type(error) as caught:
-                assert caught is error
-            else:
-                pytest.fail("Release stage suppressed the original exception")
+            with pytest.raises(type(error)) as caught:
+                run_qualification(error)
+            assert caught.value is error
         raw = capsys.readouterr().err
         assert "fake-secret" not in raw
         start, end = map(json.loads, raw.splitlines())
