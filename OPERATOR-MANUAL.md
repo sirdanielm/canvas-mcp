@@ -112,7 +112,14 @@ For a one-shot read without an MCP desktop client:
 
 The second form also returns a capture receipt. Results identify private artifacts and aggregate counts; keep their contents local. Inspect the returned JSON, including any `error` field: a completed CLI call is not proof the requested tool succeeded. A successful snapshot proves the particular capture, not workbook freshness or publication permission.
 
-`scripts/install_gradebook_connection.py --upgrade` updates recognized Codex configuration and makes a private backup. It requires an existing supported configuration and refuses unknown customizations. It is unnecessary for direct `--call` use. Its separate `--add-get-controls` and `--add-batch-controls` options install corresponding client entries; they do not activate a writer. [Gradebook launcher](https://github.com/sirdanielm/canvas-mcp/blob/2e9370466f687868b983c6d6035643edf860dff5/scripts/sdm_gradebook_launcher.py).
+For a separately authorized upgrade, complete the [local release qualification](docs/local-gradebook-release-gate.md).
+From the clean checkout named in the connection template, run
+`.venv/bin/python scripts/install_gradebook_connection.py --upgrade --release-evidence /private/path/release-evidence.json`.
+The installer backs up the existing supported Codex configuration and refuses
+unknown customizations. The same evidence is required to install a new entry or
+add controls with `--add-get-controls` or `--add-batch-controls`. These actions
+preserve the publication flags. Direct `--call` use requires no upgrade.
+[Gradebook launcher](https://github.com/sirdanielm/canvas-mcp/blob/2e9370466f687868b983c6d6035643edf860dff5/scripts/sdm_gradebook_launcher.py).
 
 Local tool discovery, handshake and mock checks establish the installed interface, not current remote Canvas health.
 A profile request that fails DNS is connectivity evidence, not a conclusion about credentials.

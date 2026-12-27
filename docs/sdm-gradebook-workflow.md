@@ -135,13 +135,15 @@ For snapshots, local comparisons and generic historical status, use the explicit
 does not load private owner adapters or workbook/worker controls. Preserve an
 existing reviewed connection rather than upgrading it as a health check.
 
-For a separately authorized installation or upgrade, run from the reviewed stable
-checkout:
+Complete the [local release qualification](local-gradebook-release-gate.md)
+in isolation first. For a separately authorized installation or upgrade, use
+the clean, matching checkout named by `config/sdm-gradebook.toml.example`.
+Keep a dirty operational overlay intact and defer installation until the
+runtime owner reconciles it. At an idle checkpoint, run
 
 ```sh
 uv sync --frozen --group dev --extra local-keychain
-.venv/bin/python scripts/install_gradebook_connection.py --upgrade
-.venv/bin/python scripts/sdm_gradebook_launcher.py --snapshot core
+.venv/bin/python scripts/install_gradebook_connection.py --upgrade --release-evidence /private/path/release-evidence.json
 ```
 
 If the Canvas connection is missing, run `scripts/Setup Canvas Connection.command`
@@ -150,6 +152,9 @@ only the origin is saved in `~/.config/canvas-authoring/connection.json`.
 The configured FCPS classes require `https://fcps.instructure.com` and confirmed
 `manage_grades` permission. Never put credentials in tool arguments or worksheets.
 
+The installer refuses missing or invalid evidence before touching the configuration.
+A live snapshot with `.venv/bin/python scripts/sdm_gradebook_launcher.py --snapshot core`
+is a separate authorized operation.
 The installer requires an existing Codex configuration, backs it up privately
 and refuses unknown customizations. Review paths in `config/sdm-gradebook.toml.example`.
 Default installation does not enable publication. Reconnect only the affected
@@ -301,11 +306,11 @@ channels still need their respective launcher flags and client allowlists; a
 source merge does not install or activate them.
 
 For an authorized installation update, add the matching batch client entries
-with `.venv/bin/python scripts/install_gradebook_connection.py --upgrade
---add-batch-controls`, then reconnect the affected idle connection through its
-supported lifecycle. Preserve existing operations before reconnecting. The
-installer retains the existing `--enable-push`/`--enable-comments` settings;
-adding batch controls enables neither channel. Without channel enablement the
+with `.venv/bin/python scripts/install_gradebook_connection.py --add-batch-controls
+--release-evidence /private/path/release-evidence.json`. Reconnect the affected
+idle connection through its supported lifecycle after preserving existing
+operations. The installer retains the existing `--enable-push`/`--enable-comments` settings.
+Adding batch controls enables neither channel. Without channel enablement the
 connection exposes preview/status/revoke controls, not authorize/execute. CLI
 calls use the same six tool names with `scripts/sdm_gradebook_launcher.py --call`.
 
