@@ -19,7 +19,7 @@ BULK = "bulk_grade_submissions"
 RUBRIC = "grade_with_rubric"
 INDIVIDUAL = {
     "id": 2, "course_id": 1, "published": True, "group_category_id": None,
-    "moderated_grading": False, "anonymous_grading": False,
+    "moderated_grading": False, "anonymous_grading": False, "points_possible": 10,
 }
 
 
@@ -58,12 +58,13 @@ def requests(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
 
 async def run(
     requests: list[httpx.Request], tool: str, pages: list[Any], *, write_status: int = 200,
-    after: Any = None, **arguments: Any,
+    after: Any = None, points_possible: Any = 10, **arguments: Any,
 ) -> str:
     def handle(req: httpx.Request) -> httpx.Response:
         requests.append(req)
         if req.method == "GET" and req.url.path == ASSIGNMENT:
-            return httpx.Response(200, json={**INDIVIDUAL, "use_rubric_for_grading": True, "rubric": [{"id": "a"}]})
+            return httpx.Response(200, json={**INDIVIDUAL, "points_possible": points_possible,
+                                             "use_rubric_for_grading": True, "rubric": [{"id": "a"}]})
         if req.method == "GET" and req.url.path == READ:
             page = int(req.url.params.get("page", "1"))
             rows = pages[page - 1]
@@ -318,7 +319,11 @@ async def test_matching_put_and_get_must_also_match_requested_grade(
     # Both PUT and GET report five points, which is not the requested grade.
     text = await run(requests, BULK, [[ungraded()]], grades={"3": {"grade": requested}})
     assert "UNKNOWN" in text and "Graded:  1" not in text
-    assert [req.method for req in requests] == ["GET", "PUT", "GET"]
+    if requested == "8%":
+        assert [req.method for req in requests] == ["GET", "GET", "PUT", "GET"]
+        assert requests[0].url.path == ASSIGNMENT
+    else:
+        assert [req.method for req in requests] == ["GET", "PUT", "GET"]
 
 
 @pytest.mark.asyncio
@@ -332,3 +337,24 @@ async def test_incomplete_assignment_settings_stop_before_write(
     assert any(req.url.path == READ for req in requests)
     assert all(req.method == "GET" for req in requests)
     assert text.startswith("Error:")
+
+
+@pytest.mark.asyncio
+async def test_percentage_is_confirmed_by_points_and_independent_read(requests: list[httpx.Request]) -> None:
+    text = await run(requests, BULK, [[ungraded()]], grades={"3": {"grade": "50%"}})
+    assert "Graded:  1" in text and "UNKNOWN" not in text
+    assert [r.method for r in requests] == ["GET", "GET", "PUT", "GET"]
+    assert requests[0].url.path == ASSIGNMENT
+    assert requests[-1].url.path == ASSIGNMENT + "/submissions/3"
+    assert parse_qs(requests[2].content.decode()) == {"submission[posted_grade]": ["50%"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denominator", [None, False, 0, -1, "10", 20])
+async def test_unverified_or_changed_points_hold_percentages(
+    requests: list[httpx.Request], denominator: Any,
+) -> None:
+    text = await run(requests, BULK, [[ungraded()]], grades={"3": {"grade": "50%"}},
+                     points_possible=denominator)
+    assert text.startswith("Error:")
+    assert requests and all(req.method == "GET" for req in requests)

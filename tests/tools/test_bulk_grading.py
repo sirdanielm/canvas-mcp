@@ -23,8 +23,8 @@ class TestBulkGradeSubmissions:
 
     @pytest.fixture
     def mock_course_id(self):
-        with patch('canvas_mcp.tools.assignments.get_course_id', new_callable=AsyncMock) as mock:
-            mock.return_value = 12345
+        with patch('canvas_mcp.tools.assignments.resolve_numeric_course_id', new_callable=AsyncMock) as mock:
+            mock.return_value = ("12345", None)
             yield mock
 
     @pytest.fixture
@@ -105,9 +105,9 @@ class TestGradeCommentsAreOptIn:
     @pytest.fixture
     def mocks(self):
         with patch('canvas_mcp.tools.assignments.make_canvas_request', new_callable=AsyncMock) as req, \
-             patch('canvas_mcp.tools.assignments.get_course_id', new_callable=AsyncMock) as cid, \
+             patch('canvas_mcp.tools.assignments.resolve_numeric_course_id', new_callable=AsyncMock) as cid, \
              patch('canvas_mcp.tools.assignments.get_course_code', new_callable=AsyncMock) as code:
-            cid.return_value = 12345
+            cid.return_value = ("12345", None)
             code.return_value = "TEST101"
             req.return_value = {"name": "Essay 1", "use_rubric_for_grading": False}
             yield req

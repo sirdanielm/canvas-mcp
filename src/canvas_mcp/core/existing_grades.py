@@ -11,7 +11,8 @@ from collections.abc import Awaitable, Callable
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from .client import fetch_all_paginated_results
+from .anonymization import scrub_free_text
+from .client import SubmissionCommentCheck, fetch_all_paginated_results
 from .validation import coerce_canvas_id
 
 # Canvas limits student_ids[] independently of response pagination.
@@ -44,14 +45,17 @@ def valid_grade(value: Any) -> bool:
         return text[0].isalpha() and text.isprintable() and "%" not in text
 
 
-def _matches_requested(grade: Any, row: dict[str, Any]) -> bool:
+def _matches_requested(grade: Any, row: dict[str, Any], points_possible: float | None) -> bool:
     # Numeric requests are points, even when Canvas renders a different
-    # grading scheme. A named grade or percent must match the returned grade.
+    # grading scheme. Compare percentages against the verified point value.
     expected = str(grade).strip()
     observed = str(row.get("grade", "")).strip()
     try:
         if expected.endswith("%"):
-            return observed.endswith("%") and Decimal(expected[:-1]) == Decimal(observed[:-1])
+            if points_possible is None:
+                return False
+            points = Decimal(expected[:-1]) * Decimal(str(points_possible)) / 100
+            return points == Decimal(str(row["score"]))
         return Decimal(expected) == Decimal(str(row.get("score")))
     except InvalidOperation:
         return expected.casefold() == observed.casefold()
@@ -107,7 +111,7 @@ def _ungraded_first_attempt(row: dict[str, Any]) -> bool:
 
 async def grade_preflight(
     course_id: str | int, assignment_id: str, user_ids: list[str],
-    comments: dict[str, str] | None = None,
+    comments: dict[str, str] | None = None, *, points_possible: float | None = None,
 ) -> str | None:
     """Return a safe review reason, or None for a complete, ungraded target set."""
     assignment = _id(assignment_id)
@@ -144,11 +148,17 @@ async def grade_preflight(
             pending.remove(uid)
             if not supported_assignment(row.get("assignment"), course_id, assignment_id):
                 return "Review assignment identity or unsupported grading settings."
+            if points_possible is not None:
+                available = row["assignment"].get("points_possible")
+                if not valid_points(available) or available != points_possible:
+                    return "Review missing or changed assignment points before grading percentages."
             if comments and uid in comments:
                 history = row.get("submission_comments")
                 if not isinstance(history, list) or any(
                     not isinstance(entry, dict) or not isinstance(entry.get("comment"), str)
-                    or entry["comment"].strip() == comments[uid].strip()
+                    # Redacted history cannot exclude a duplicate if the scrubbed
+                    # texts coincide. Hold that target before any append.
+                    or scrub_free_text(entry["comment"].strip()) == scrub_free_text(comments[uid].strip())
                     for entry in history
                 ):
                     return "Review missing or possibly duplicated submission feedback."
@@ -162,12 +172,15 @@ async def grade_preflight(
 async def grade_readback(
     request: Callable[..., Awaitable[Any]], course_id: str | int, assignment_id: str, user_id: str,
     response: dict[str, Any], comment: str | None = None, *, requested_grade: Any = None,
+    points_possible: float | None = None,
 ) -> bool:
     """Verify the exact first attempt after one PUT. Never repeat a write."""
     try:
+        check = SubmissionCommentCheck(comment) if comment else None
         row = await request(
             "get", f"/courses/{course_id}/assignments/{assignment_id}/submissions/{user_id}",
             params={"include[]": ["submission_comments"]} if comment else None,
+            _comment_check=check,
         )
         if not isinstance(row, dict) or "error" in row:
             return False
@@ -183,15 +196,11 @@ async def grade_readback(
                 or not valid_points(item.get("score"))
             ):
                 return False
-        if comment:
-            history = row.get("submission_comments")
-            if not isinstance(history, list) or sum(
-                1 for entry in history if isinstance(entry, dict) and entry.get("comment") == comment
-            ) != 1:
-                return False
+        if check is not None and not check.verified:
+            return False
         return (
             "attempt" in row
-            and (requested_grade is None or _matches_requested(requested_grade, row))
+            and (requested_grade is None or _matches_requested(requested_grade, row, points_possible))
             and valid_grade(row.get("grade")) and row["grade"] == response.get("grade")
             and row["score"] == response["score"]
         )

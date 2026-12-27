@@ -1350,8 +1350,10 @@ A missing or duplicate record, existing grade or later attempt requires review.
 The assignment must explicitly show that it is published, individual,
 unmoderated and non-anonymous. Missing settings stop the request. After a write,
 the tools compare the submission with the requested score and check an
-explicit overall comment. If a write is uncertain, check Canvas before
-any further action.
+explicit overall comment. The client checks the exact comment before redaction.
+A possible duplicate in redacted history stops the write for review. If a write
+is uncertain, check Canvas before any further action. Course names and SIS
+identifiers must resolve to one numeric Canvas course before grading.
 
 Before submitting, the tool reads the assignment's rubric and grading settings.
 It submits nothing if those settings cannot be read or
@@ -1374,6 +1376,10 @@ assessment; check Canvas before retrying.
 
 #### `bulk_grade_submissions`
 Grade multiple submissions concurrently. Preview with `dry_run=true`. Supply exactly one of `grade` or `rubric_assessment` per submission. Earlier batches may already have been sent if a later batch stops.
+
+Percentage grades require a positive, verified assignment point total.
+For example, a request for `80%` on a ten-point assignment can return
+`8` points. The independent read must confirm the expected score.
 
 **Context use:** Process bulk operations locally without loading every item into the model's context. Actual savings depend on the workload and selected output.
 

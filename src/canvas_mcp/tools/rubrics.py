@@ -11,7 +11,7 @@ from typing import Any
 from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-from ..core.cache import get_course_code, get_course_id
+from ..core.cache import get_course_code, get_course_id, resolve_numeric_course_id
 from ..core.client import fetch_all_paginated_results, make_canvas_request
 from ..core.dates import format_date, truncate_text
 from ..core.existing_grades import (
@@ -1265,7 +1265,9 @@ def register_rubric_tools(mcp: FastMCP) -> None:
             ):
                 return FENCE_LEAK_ERROR
 
-        course_id = await get_course_id(course_identifier)
+        course_id, course_error = await resolve_numeric_course_id(course_identifier)
+        if course_error or course_id is None or not course_id.lstrip("0"):
+            return f"Error: {course_error or 'Could not resolve course.'} No assessment was submitted."
         assignment_id_str = str(assignment_id)
         user_id_str = str(user_id)
 
@@ -1335,7 +1337,7 @@ def register_rubric_tools(mcp: FastMCP) -> None:
         result += f"Graded At: {format_date(response.get('graded_at'))}\n"
 
         if comment:
-            result += f"Overall Comment: {comment}\n"
+            result += "Overall comment verified.\n"
 
         result += "\nRubric Assessment Summary:\n"
         for criterion_id, assessment in rubric_assessment.items():
@@ -1346,7 +1348,7 @@ def register_rubric_tools(mcp: FastMCP) -> None:
             if rating_id:
                 result += f" (Rating: {rating_id})"
             if comments:
-                result += f"\n    Comment: {truncate_text(comments, 100)}"
+                result += "\n    Criterion comment included in the request."
             result += "\n"
 
         return result
