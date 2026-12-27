@@ -266,6 +266,14 @@ class Config:
         # Additional read API surface is an explicit operator choice (#421).
         self.discussion_graphql_enabled = _bool_env("DISCUSSION_GRAPHQL_ENABLED", False)
 
+        # Optional Canvas-authenticated Kaltura Media Gallery adapter.
+        self.kaltura_enabled = _bool_env("KALTURA_ENABLED", False)
+        self.kaltura_kaf_url = os.getenv("KALTURA_KAF_URL", "").strip()
+        self.kaltura_external_tool_id = _int_env("KALTURA_EXTERNAL_TOOL_ID", 0)
+        self.kaltura_caption_base_url = os.getenv(
+            "KALTURA_CAPTION_BASE_URL", "https://cfvod.kaltura.com"
+        ).strip()
+
         # Development configuration
         self.log_level = os.getenv("LOG_LEVEL", "INFO").upper()
         self.log_api_requests = _bool_env("LOG_API_REQUESTS", False)
@@ -454,12 +462,12 @@ def validate_config() -> bool:
 
     if not config.canvas_api_token:
         log_error("CANVAS_API_TOKEN environment variable is required")
-        log_error("Please set CANVAS_API_TOKEN in your .env file")
+        log_error("Please set CANVAS_API_TOKEN in your MCP client's env block, or in a .env file if you installed from a local clone")
         return False
 
     if not config.canvas_api_url:
         log_error("CANVAS_API_URL environment variable is required")
-        log_error("Please set CANVAS_API_URL in your .env file")
+        log_error("Please set CANVAS_API_URL in your MCP client's env block, or in a .env file if you installed from a local clone")
         return False
 
     # Diagnose a CANVAS_API_URL that can't reach Canvas. The triple-slash case

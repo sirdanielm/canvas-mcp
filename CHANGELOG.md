@@ -22,7 +22,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [#128](https://github.com/sirdanielm/canvas-mcp/pull/128) leaves hosted
   checks, installation authority and publication permissions unchanged.
 
+### Added
+
+- Read the current student's planner by local date with `list_planner_items`.
+  Include course to-dos, deadlines and personal notes. Report incomplete
+  reads and show only safe links to the matching Canvas course.
+- Add optional Kaltura gallery and caption reads, off by default. Provide
+  the upstream `canvas-mcp` command alongside `canvas-mcp-server` on installation.
+- Update the pinned Docker image, Node types and existing action revisions.
+  Clarify which hosted setup examples are historical.
+
 ### Fixed
+
+- Resolve course context codes to numeric Canvas IDs. Distinguish unknown
+  publication status, missing work and excusals. Report unchecked courses.
+- Check every target before general Python bulk and rubric grading. Hold
+  existing grades, later attempts and partial evidence for teacher review.
+  Report held positions together without disclosing names or grades.
+  [Integration decisions](docs/repository-maintenance.md#upstream-integration).
 
 - Keep the configured source lane and delivery policy on both the LocalGrAss
   EDIT selection and its record. This preserves score-only handling for

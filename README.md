@@ -15,7 +15,7 @@ with separately enabled educator and student actions. This is the SDM fork of
 [Vishal Sachdev's Canvas MCP](https://github.com/vishalsachdev/canvas-mcp).
 Available tools depend on Canvas permissions, role, operator allowlists and feature
 flags. The main MCP server, local gradebook worker and course mirror are separate
-interfaces. The main-server source defines **up to 129 tools** and
+interfaces. The main-server source defines **up to 132 tools** and
 **8 agent skills**; operator and feature gates determine actual availability.
 
 Version 1.19.0 defaults standard stdio and HTTP connections to read-only.
@@ -119,8 +119,8 @@ and installation contracts.
 <a id="available-tools"></a>
 <a id="for-ai-agents"></a>
 
-The main server provides **up to 129 tools**. Its default all-role profile
-registers fewer, and optional feature-gated tools can raise the total to 129;
+The main server provides **up to 132 tools**. Its default all-role profile
+registers fewer, and optional feature-gated tools can raise the total to 132;
 operator write restrictions can reduce availability. Students can inspect their
 own work; educators can inspect course work and use explicitly enabled
 grading/content tools. Learning-design tools cover course
@@ -129,10 +129,14 @@ contracts and [AGENTS.md](AGENTS.md) for agent rules. The
 [machine manifest](tools/TOOL_MANIFEST.json) describes the main server, excluding
 the separate gradebook server.
 
+The [Kaltura gallery and caption tools](tools/README.md#optional-kaltura-media-gallery)
+are off by default. External transcripts may contain names or other private
+information. Review access and handling requirements before enabling them.
+
 `search_canvas_tools` discovers registered MCP tools and TypeScript operations.
 Its schema version 2 response separates `mcp_tools` from `code_execution_api`.
 An absent write tool is an operator boundary; confirmation tokens bind requests
-and do not establish human approval. Current source includes student calendar,
+and do not establish human approval. Current source includes student planner reads through `list_planner_items`, calendar,
 group, quiz-awareness and grade-scenario reads, guarded content edits and
 separately gated course-group creation. Quiz-taking remains unavailable. See the
 tool guide for each permission and preview contract.
