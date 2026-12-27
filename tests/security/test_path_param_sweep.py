@@ -34,6 +34,7 @@ _RUBRIC = ('{"c1": {"description": "Q", "points": 1, '
 EXTRA_ARGS: dict[str, dict[str, Any]] = {
     "update_assignment": {"name": "x"},
     "bulk_grade_submissions": {"grades": {"5": {"grade": "1"}}},
+    "grade_with_rubric": {"rubric_assessment": {"c1": {"points": 1}}},
     "update_discussion_topic": {"title": "x"},
     "update_module": {"name": "x"},
     "add_module_item": {"item_type": "Assignment", "content_id": "5"},
@@ -49,6 +50,7 @@ EXTRA_ARGS: dict[str, dict[str, Any]] = {
     "send_bulk_messages_from_list": {"recipient_data": [{"user_id": "5", "name": "N"}]},
     "submit_assignment": {"submission_type": "online_text_entry", "body": "x"},
     "create_planner_note": {"todo_date": "2026-11-10"},
+    "list_planner_items": {"timezone": "America/Los_Angeles"},
     "update_planner_note": {"title": "x"},
     "mark_planner_item_complete": {"plannable_type": "assignment"},
     "send_message": {"recipient_ids": ["5"]},
@@ -155,6 +157,8 @@ def _handler(request: httpx.Request) -> httpx.Response:
     # user_id 7 matches /users/self (id 7), so ownership checks pass.
     body: dict[str, Any] = {"id": int(last) if last.isdigit() else 7, "user_id": 7,
                             "workflow_state": "completed", "use_rubric_for_grading": True}
+    if parent == "assignments" and last.isdigit() and parts[-4] == "courses":
+        body.update(course_id=parts[-3], rubric=[{"id": "c1"}])
     if parent == "submissions" and last.isdigit():
         body["user_id"] = int(last)
     if parent == "courses" and last.isdigit():

@@ -226,6 +226,19 @@ One calendar event in full, including description and address.
 
 ---
 
+#### `list_planner_items`
+Read the signed-in student's planner in local date order. Each item distinguishes
+its deadline or scheduled date from completion and submission status. Links
+appear only for safe destinations in the matching course on the caller's Canvas.
+
+The default window covers today in the Canvas profile time zone. Use `timezone`
+for an IANA override, `days` for 1 to 366 days, or `start_date` and `end_date`.
+Calendar dates include the last day. Timestamps require offsets and exclude the
+end instant. Optional `course_identifier` and `incomplete_only` narrow the list.
+Report a failed or incomplete read as unknown coverage.
+
+---
+
 #### `list_planner_notes`
 Your own planner notes (the personal to-do items in the Canvas planner).
 
@@ -1331,6 +1344,14 @@ Link a rubric to an assignment.
 #### `grade_with_rubric`
 Grade a student submission using a rubric.
 
+Both Python grading tools require an ungraded, non-excused first submission.
+Use every criterion in the assignment rubric, including zero-point scores.
+A missing or duplicate record, existing grade or later attempt requires review.
+Check group, moderated and anonymous grading separately. After a write,
+the tools compare the submission with the requested score and check an
+explicit overall comment. If a write is uncertain, check Canvas before
+any further action.
+
 Before submitting, the tool reads the assignment's rubric and grading settings.
 It submits nothing if those settings cannot be read or
 `use_rubric_for_grading` is not explicitly true. Attach the rubric with
@@ -1351,7 +1372,7 @@ assessment; check Canvas before retrying.
 ---
 
 #### `bulk_grade_submissions`
-Grade multiple submissions concurrently.
+Grade multiple submissions concurrently. Preview with `dry_run=true`. Supply exactly one of `grade` or `rubric_assessment` per submission. Earlier batches may already have been sent if a later batch stops.
 
 **Context use:** Process bulk operations locally without loading every item into the model's context. Actual savings depend on the workload and selected output.
 
@@ -1369,7 +1390,7 @@ Grade multiple submissions concurrently.
   }
   ```
 - `dry_run` (optional): If true, analyze but don't submit grades (default: false)
-- `max_concurrent` (optional): Maximum concurrent grading operations (default: 5)
+- `max_concurrent` (optional): Maximum concurrent grading operations. The default and upper bound are five.
 - `rate_limit_delay` (optional): Delay between batches in seconds (default: 1.0)
 
 **Example Usage - Rubric Grading:**

@@ -15,7 +15,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   remains a draft; its six required hosted checks must not be represented
   as passing based on local tests. No installer or permission change.
 
+### Added
+
+- Read the current student's planner by local date with `list_planner_items`.
+  Include course to-dos, deadlines and personal notes. Report incomplete
+  reads and show only safe links to the matching Canvas course.
+
 ### Fixed
+
+- Resolve course context codes to numeric Canvas IDs. Distinguish unknown
+  publication status, missing work and excusals. Report unchecked courses.
+- Check every target before general Python bulk and rubric grading. Hold
+  existing grades, later attempts and partial evidence for teacher review.
+  [Integration decisions](docs/repository-maintenance.md#upstream-integration).
 
 - Keep the configured source lane and delivery policy on both the LocalGrAss
   EDIT selection and its record. This preserves score-only handling for

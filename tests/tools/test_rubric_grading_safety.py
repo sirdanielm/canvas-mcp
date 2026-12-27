@@ -15,12 +15,18 @@ async def call_grade(bulk, assignment, response, dry_run=False):
     with patch(f'canvas_mcp.tools.{module}.make_canvas_request', new_callable=AsyncMock) as req, \
          patch(f'canvas_mcp.tools.{module}.get_course_id', new_callable=AsyncMock, return_value='1'), \
          patch(f'canvas_mcp.tools.{module}.get_course_code', new_callable=AsyncMock, return_value='TEST'):
-        req.side_effect = lambda method, *a, **kw: assignment if method == 'get' else response
+        def handle(method, url, **kw):
+            if method == "put":
+                return response
+            if "/submissions/" in url:
+                return {"assignment_id": 2, "user_id": 3, "attempt": 1, **response}
+            return {"id": 2, "course_id": 1, **assignment}
+        req.side_effect = handle
         args = {'course_identifier': '1', 'assignment_id': '2'}
         assessment = {'a': {'points': 5}, 'b': {'points': 9}}
         if bulk:
             args['dry_run'] = dry_run
-            args['grades'] = {'3': {'rubric_assessment': assessment, 'grade': 99}}
+            args['grades'] = {'3': {'rubric_assessment': assessment}}
         else:
             args.update(user_id='3', rubric_assessment=assessment)
         async with Client(mcp) as client:
@@ -38,6 +44,7 @@ async def test_precheck_failure_never_writes(bulk, assignment):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("no_existing_grades")
 @pytest.mark.parametrize('bulk', [False, True])
 @pytest.mark.parametrize('score', [None, 99, 5])
 async def test_grade_outcome_uses_canvas_score_and_ignored_criteria(bulk, score):

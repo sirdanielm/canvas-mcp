@@ -29,6 +29,29 @@ the reusable ordinary participation receiver is maintained source from
 owner bindings and exact installation/target qualification remain separate.
 Git maintenance clears no source, teacher-review or delivery hold.
 
+## Upstream integration
+
+The merge of [upstream 40074bd](https://github.com/vishalsachdev/canvas-mcp/commit/40074bdd9d8d48990b54903f85663a8b18775342)
+into the fork at `2f4ae47` keeps both histories. The fork carries these decisions
+forward when comparing future upstream changes.
+
+- Use the planner in student and combined profiles. Validate course IDs and
+  restrict links to the caller's Canvas course. Keep runtime identity, draft
+  validation, conditional description edits, private exports from PR #131,
+  and the fork's separate gradebook and writer profiles. The media adapter
+  and its authentication flow remain outside the fork's registry.
+- Keep the existing write allowlists. Adapt the general grading preflight
+  to protect every existing grade, including zeros. Omit the replacement
+  option. Require complete, unambiguous first attempts and reconcile uncertain
+  sends. A read cannot lock Canvas against another grader's concurrent edit.
+  See [rubric behavior](rubric-api-behavior.md#assessments-and-grades).
+- Keep fork workflows, permissions, schedules, deployment settings, versions,
+  package entry points, dependencies and lockfiles. Retain local contributor
+  rules, hooks, session tooling, triage history and agent configuration.
+  Upstream automation, publishing, branding, impact data, internal tasks
+  and release-specific guides stay upstream. Regenerate site counts from the
+  fork manifest. Keep security tests aligned with the fork's streaming reader.
+
 ## Settings evidence
 
 Use the existing private operator/d0t ledger; do not create a competing public

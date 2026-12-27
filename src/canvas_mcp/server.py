@@ -77,6 +77,7 @@ from .tools import (
     register_student_grade_tools,
     register_student_group_tools,
     register_student_messaging_tools,
+    register_student_planner_tools,
     register_student_quiz_tools,
     register_student_tools,
     register_student_write_tools,
@@ -601,6 +602,7 @@ def register_all_tools(
         # Calendar and planner reads; its writes follow the same
         # STUDENT_WRITE_TOOLS gate. See tools/student_calendar.py.
         register_student_calendar_tools(mcp)
+        register_student_planner_tools(mcp)
         # Inbox: recipient lookup is always on; send_message and
         # reply_to_conversation are STUDENT_WRITE_TOOLS-gated like the rest.
         register_student_messaging_tools(mcp)
@@ -773,7 +775,7 @@ def main() -> None:
         "--role",
         choices=["student", "educator", "all"],
         default=None,
-        help="Tool profile: student (~52 tools), educator (~97 tools), all (default: all)"
+        help="Tool profile: student, educator, or all (default: all)"
     )
     parser.add_argument(
         "--draft-modules-only",
@@ -934,8 +936,11 @@ def main() -> None:
     else:
         # stdio mode: .env credentials are required (single-user, env-based auth)
         if not validate_config():
-            log_error("Please check your .env file configuration")
-            log_error("Use the env.template file as a reference")
+            log_error(
+                "Please set CANVAS_API_TOKEN and CANVAS_API_URL in your MCP "
+                "client's env block, or in a .env file if you installed from a local clone"
+            )
+            log_error("Use the env.template file as a reference for a local clone")
             sys.exit(1)
 
     # Handle special commands

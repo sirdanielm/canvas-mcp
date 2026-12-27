@@ -101,6 +101,7 @@ Personal academic tracking uses Canvas "self" endpoints. Shared course-content t
 | `get_quiz_details` | One quiz's settings plus your own attempts used/remaining and kept score from the latest record (read-only; earlier history and New Quizzes details are limited) |
 | `list_calendar_events` | Calendar across courses, personal and group calendars: events and due dates |
 | `get_calendar_event` | One calendar event in full |
+| `list_planner_items` | Read your own deadlines, course to-dos and personal notes in the Canvas profile time zone or an explicit IANA zone. Report missing coverage. |
 | `list_planner_notes` | Your own planner notes (personal to-dos) in a date window |
 | `find_message_recipients` | Find instructors, TAs or classmates you can message in a course, with their user IDs (non-staff names pseudonymised while anonymization is on, and a name search then returns staff only) |
 
@@ -189,8 +190,8 @@ Course management, grading, and analytics. Requires instructor/TA role.
 | `update_rubric` | Safely replace rubric text/points while preserving every criterion/rating ID; two-step preview and confirmation |
 | `create_rubric_from_csv` | Create rubric(s) from a CSV string. Requires a `Rubric Name` column; imported rubrics are `Draft` and do **not** appear in `list_rubrics` |
 | `associate_rubric` | Associate existing rubric with an assignment |
-| `grade_with_rubric` | Grade single submission with rubric |
-| `bulk_grade_submissions` | Grade multiple submissions efficiently |
+| `grade_with_rubric` | Grade one verified ungraded first attempt with a complete rubric |
+| `bulk_grade_submissions` | Preview with `dry_run=true`. Hold graded, excused, missing, ambiguous or later attempts. Reconcile prior writes before retrying. |
 | `send_conversation` | Message students. **Always two calls, even for one recipient:** preview + confirmation token first, then confirm with identical arguments |
 | `send_bulk_messages_from_list` | Templated bulk messaging. **Two calls:** the first returns a preview + confirmation token and sends nothing; show the preview to the educator, then call again with the token and identical arguments. The token is single-use and dies if any argument changed |
 | `send_peer_review_inbox_messages` | Send direct Canvas Inbox messages about incomplete peer reviews; this is not Canvas's native reminder action. Requires `manage_grades` permission and uses **two calls** (preview + confirm) |
