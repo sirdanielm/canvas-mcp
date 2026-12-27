@@ -180,7 +180,7 @@ EXPORTS = {
     "report_csv": (lambda: _save_report("csv", "report.csv"), "reports/report.csv"),
     "dataset_json": (lambda: _save_dataset("json"), "exports/dataset.json"),
     "dataset_csv": (lambda: _save_dataset("csv"), "exports/dataset.csv"),
-    "anonymization_map": (lambda: _save_map(), "local_maps/anonymization_map_TEST_101.csv"),
+    "anonymization_map": (_save_map, "local_maps/anonymization_map_TEST_101.csv"),
 }
 
 # Each tool's error text for a refused or failed write. All four tools return
@@ -377,10 +377,10 @@ def test_helper_error_while_writing_keeps_old_file(tmp_path):
     target = tmp_path / "old.txt"
     target.write_text(OLD_EXPORT, encoding="utf-8")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(TypeError, match="not JSON serializable"):
         with open_private_text_file(target) as f:
             f.write("partial")
-            raise RuntimeError("serialization failed")
+            json.dump({"invalid": object()}, f)
 
     assert target.read_text(encoding="utf-8") == OLD_EXPORT
     assert os.listdir(tmp_path) == ["old.txt"]

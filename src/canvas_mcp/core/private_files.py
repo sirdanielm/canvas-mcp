@@ -6,7 +6,7 @@ import stat
 import sys
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import TextIO
 
 PRIVATE_FILE_MODE = 0o600
@@ -68,8 +68,7 @@ def open_private_text_file(
             yield f
         os.replace(temp_path, path)
     except BaseException:
-        try:
+        # An already removed temporary file needs no further cleanup.
+        with suppress(FileNotFoundError):
             os.unlink(temp_path)
-        except FileNotFoundError:
-            pass
         raise
