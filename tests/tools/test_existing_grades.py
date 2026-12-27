@@ -208,6 +208,60 @@ async def test_large_run_preflights_in_groups_before_dispatch(requests: list[htt
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_holds_follow_input_positions_across_chunks_without_private_fields(
+    requests: list[httpx.Request], dry_run: bool,
+) -> None:
+    feedback = "Private fixture for learner@example.invalid"
+    grades = {f"00{i}": {"grade": 61, "comment": feedback} for i in range(51001, 51104)}
+
+    def rows(users: list[str]) -> list[dict[str, Any]]:
+        result = []
+        for ident in reversed(users):
+            uid = int(ident)
+            row = ungraded(uid)
+            if uid in (51001, 51099, 51102):
+                row.update(score=87, grader_id=71234)
+            if uid in (51003, 51101):
+                row["submission_comments"] = [{"comment": feedback}]
+            if uid == 51103:
+                row["assignment"] = {**INDIVIDUAL, "group_category_id": 70003}
+            result.append(row)
+        return result
+
+    text = await run(requests, BULK, [rows], grades=grades, dry_run=dry_run)
+    assert [req.method for req in requests] == ["GET", "GET"]
+    assert text.startswith("Error:") and text.endswith("No grades were submitted.")
+    assert "Held request positions 1, 99, 102." in text
+    assert "Held request positions 3, 101." in text
+    assert "Held request position 103." in text
+    assert "first attempt" in text and "feedback" in text and "grading settings" in text
+    assert all(str(uid) not in text for uid in range(51001, 51104))
+    assert all(token not in text for token in ("61", "87", "71234", "70003", "Private", "@"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last", [
+    None, [], [ungraded(80001)], [ungraded(80101), ungraded(80101)],
+    [ungraded(80101, assignment={**INDIVIDUAL, "course_id": 9})],
+    [ungraded(80101, assignment=None)], [ungraded(80101, error="truncated")],
+])
+async def test_ambiguous_later_chunk_does_not_claim_complete_positions(
+    requests: list[httpx.Request], last: Any,
+) -> None:
+    def rows(users: list[str]) -> Any:
+        if len(users) == 1:
+            return last
+        return [ungraded(int(uid), excused=True) for uid in users]
+
+    grades = {str(i): {"grade": 1} for i in range(80001, 80102)}
+    text = await run(requests, BULK, [rows], grades=grades)
+    assert [req.method for req in requests] == ["GET", "GET"]
+    assert text.startswith("Error: Review") and "No grades were submitted" in text
+    assert "Held request" not in text and "80001" not in text and "80101" not in text
+
+
+@pytest.mark.asyncio
 async def test_later_batch_rechecks_before_dispatch(requests: list[httpx.Request]) -> None:
     def rows(users: list[str]) -> list[dict[str, Any]]:
         if users == ["3", "4"]:
@@ -223,6 +277,8 @@ async def test_later_batch_rechecks_before_dispatch(requests: list[httpx.Request
     assert requests[2].url.path == ASSIGNMENT + "/submissions/3"
     assert requests[3].url.params.get_list("student_ids[]") == ["4"]
     assert "Stopped before batch 2" in text and "Reconcile" in text
+    assert "Held request position 2." in text and "1 earlier" in text
+    assert "User " not in text and "Course:" not in text
 
 
 @pytest.mark.asyncio

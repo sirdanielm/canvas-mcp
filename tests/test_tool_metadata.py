@@ -38,6 +38,7 @@ def _all_feature_gated_tools_enabled(monkeypatch):
     Coverage has to follow capability, not configuration.
     """
     monkeypatch.setenv("EXECUTE_TYPESCRIPT_ENABLED", "true")
+    monkeypatch.setenv("KALTURA_ENABLED", "true")
     monkeypatch.setenv("STUDENT_WRITE_TOOLS", ",".join(sorted(STUDENT_WRITE_TOOL_NAMES)))
     monkeypatch.setattr(config_module, "_config", None, raising=False)
     yield
@@ -190,6 +191,7 @@ async def test_the_gate_actually_sees_the_feature_gated_tools():
         "EXECUTE_TYPESCRIPT_ENABLED is not reaching the registry — the gate is "
         "blind to the most powerful tool in the server"
     )
+    assert {"list_course_media", "get_media_transcript"} <= names
     missing = STUDENT_WRITE_TOOL_NAMES - names
     assert not missing, f"STUDENT_WRITE_TOOLS not reaching the registry: {sorted(missing)}"
 

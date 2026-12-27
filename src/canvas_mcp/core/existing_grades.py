@@ -61,17 +61,22 @@ def _matches_requested(grade: Any, row: dict[str, Any], points_possible: float |
         return expected.casefold() == observed.casefold()
 
 
-def supported_assignment(row: Any, course_id: str | int, assignment_id: str) -> bool:
-    """A group-wide grade could affect students outside the checked target set."""
+def _same_assignment(row: Any, course_id: str | int, assignment_id: str) -> bool:
     expected_course = _id(course_id)
     expected_assignment = _id(assignment_id)
-    if expected_course is None or expected_assignment is None:
-        return False
     return (
-        isinstance(row, dict)
+        expected_course is not None and expected_assignment is not None
+        and isinstance(row, dict)
         and "error" not in row
         and _id(row.get("id")) == expected_assignment
         and _id(row.get("course_id")) == expected_course
+    )
+
+
+def supported_assignment(row: Any, course_id: str | int, assignment_id: str) -> bool:
+    """A group-wide grade could affect students outside the checked target set."""
+    return (
+        _same_assignment(row, course_id, assignment_id)
         and "group_category_id" in row and row["group_category_id"] is None
         and row.get("has_sub_assignments", False) is False
         and row.get("moderated_grading") is False
@@ -109,19 +114,54 @@ def _ungraded_first_attempt(row: dict[str, Any]) -> bool:
     )
 
 
+def _hold_reason(
+    row: dict[str, Any], course_id: str | int, assignment_id: str,
+    points_possible: float | None, comment: str | None,
+) -> str | None:
+    """Describe the first failed check for a uniquely matched target."""
+    if not supported_assignment(row.get("assignment"), course_id, assignment_id):
+        return "Review assignment identity or unsupported grading settings."
+    if points_possible is not None:
+        available = row["assignment"].get("points_possible")
+        if not valid_points(available) or available != points_possible:
+            return "Review missing or changed assignment points before grading percentages."
+    if comment is not None:
+        history = row.get("submission_comments")
+        if not isinstance(history, list) or any(
+            not isinstance(entry, dict) or not isinstance(entry.get("comment"), str)
+            # Redacted history cannot exclude a duplicate if the scrubbed texts coincide.
+            or scrub_free_text(entry["comment"].strip()) == scrub_free_text(comment.strip())
+            for entry in history
+        ):
+            return "Review missing or possibly duplicated submission feedback."
+    if not _ungraded_first_attempt(row):
+        return "Review the submission. An ungraded, non-excused first attempt was not confirmed."
+    return None
+
+
 async def grade_preflight(
     course_id: str | int, assignment_id: str, user_ids: list[str],
     comments: dict[str, str] | None = None, *, points_possible: float | None = None,
+    position_offset: int = 0,
 ) -> str | None:
-    """Return a safe review reason, or None for a complete, ungraded target set."""
+    """Report positions only after the complete target set has been reconciled.
+
+    A per-batch recheck passes the count of preceding requests. Positions refer
+    to the original input order, independent of Canvas pagination or row order.
+    """
     assignment = _id(assignment_id)
     keys = [_id(uid) for uid in user_ids]
     if not assignment or not keys or None in keys or len(set(keys)) != len(keys):
         return "Review invalid or duplicate grading targets."
 
+    holds: dict[str, list[int]] = {}
     for start in range(0, len(user_ids), STUDENTS_PER_READ):
         group = user_ids[start:start + STUDENTS_PER_READ]
-        pending = set(keys[start:start + STUDENTS_PER_READ])
+        pending = {
+            uid: position for position, uid in enumerate(
+                keys[start:start + STUDENTS_PER_READ], start=position_offset + start + 1,
+            )
+        }
         includes = ["visibility", "rubric_assessment", "assignment"]
         if comments:
             includes.append("submission_comments")
@@ -145,28 +185,25 @@ async def grade_preflight(
             uid = _id(row.get("user_id"))
             if uid is None or uid not in pending:
                 return "Review the unexpected or duplicate submission."
-            pending.remove(uid)
-            if not supported_assignment(row.get("assignment"), course_id, assignment_id):
-                return "Review assignment identity or unsupported grading settings."
-            if points_possible is not None:
-                available = row["assignment"].get("points_possible")
-                if not valid_points(available) or available != points_possible:
-                    return "Review missing or changed assignment points before grading percentages."
-            if comments and uid in comments:
-                history = row.get("submission_comments")
-                if not isinstance(history, list) or any(
-                    not isinstance(entry, dict) or not isinstance(entry.get("comment"), str)
-                    # Redacted history cannot exclude a duplicate if the scrubbed
-                    # texts coincide. Hold that target before any append.
-                    or scrub_free_text(entry["comment"].strip()) == scrub_free_text(comments[uid].strip())
-                    for entry in history
-                ):
-                    return "Review missing or possibly duplicated submission feedback."
-            if not _ungraded_first_attempt(row):
-                return f"Review user {uid}. An ungraded, non-excused first attempt was not confirmed."
+            if "error" in row or not _same_assignment(row.get("assignment"), course_id, assignment_id):
+                return "Review the incomplete submission or unexpected assignment identity."
+            position = pending.pop(uid)
+            reason = _hold_reason(
+                row, course_id, assignment_id, points_possible, comments.get(uid) if comments else None,
+            )
+            if reason:
+                holds.setdefault(reason, []).append(position)
         if pending:
             return "Review the missing submissions. Canvas did not return every target."
-    return None
+
+    if not holds:
+        return None
+    lines = []
+    for reason, positions in sorted(holds.items(), key=lambda item: min(item[1])):
+        label = "position" if len(positions) == 1 else "positions"
+        numbers = ", ".join(map(str, sorted(positions)))
+        lines.append(f"Held request {label} {numbers}. {reason}")
+    return "\n".join(lines)
 
 
 async def grade_readback(

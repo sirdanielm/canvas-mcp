@@ -56,6 +56,7 @@ Issues = "https://github.com/vishalsachdev/canvas-mcp/issues"
 
 [project.scripts]
 canvas-mcp-server = "canvas_mcp.server:main"
+canvas-mcp = "canvas_mcp.server:main"
 
 [project.optional-dependencies]
 local-exports = ["openpyxl>=3.1.5,<4"]

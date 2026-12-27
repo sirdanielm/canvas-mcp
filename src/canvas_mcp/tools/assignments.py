@@ -1597,12 +1597,14 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
             if not dry_run and (i or len(user_ids) > STUDENTS_PER_READ):
                 if reason := await grade_preflight(
                     course_id, assignment_id_str, batch, comments, points_possible=points_possible,
+                    position_offset=i,
                 ):
-                    result_lines.append(
-                        f"Stopped before batch {batch_num}. {reason} "
+                    # Report progress without echoing earlier users or the course.
+                    return (
+                        f"Error: Stopped before batch {batch_num}. {reason} "
+                        f"Verified {i} earlier request{'s' if i != 1 else ''}. "
                         "Reconcile earlier batches in Canvas before any further action."
                     )
-                    return "Error: " + "\n".join(result_lines)
 
             # Process batch concurrently
             tasks = [
