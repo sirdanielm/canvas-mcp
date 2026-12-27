@@ -226,8 +226,86 @@ async def test_open_media_gallery_completes_canvas_lti_flow(
         assert real_client.is_closed
 
 
+def _gallery_item(entry_id: str) -> str:
+    return (
+        '<li class="galleryItem">'
+        f'<a class="item_link" href="/media/t/{entry_id}/678">Lecture</a></li>'
+    )
+
+
+def _gallery_session(client: httpx.AsyncClient, page: str) -> kaltura.KalturaMediaGallerySession:
+    return kaltura.KalturaMediaGallerySession(
+        client,
+        course_id=123,
+        external_tool_id=45,
+        kaf_origin="https://kaf.example.edu",
+        channel_url="https://kaf.example.edu/channel/123/678",
+        channel_html=page,
+    )
+
+
 @pytest.mark.asyncio
-async def test_caption_asset_list_and_large_segment_transcript():
+@pytest.mark.parametrize("count", [0, 1, 500])
+async def test_transcript_requires_gallery_membership_before_media_request(count: int) -> None:
+    page = "".join(_gallery_item(f"1_other{i}") for i in range(count))
+    if count == 500:
+        page += _gallery_item("1_abc123")
+
+    def no_request(request: httpx.Request) -> httpx.Response:
+        pytest.fail("Unexpected request for an entry outside the bounded gallery.")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(no_request)) as client:
+        with pytest.raises(kaltura.KalturaIntegrationError, match="gallery"):
+            await _gallery_session(client, page).get_transcript("1_abc123")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("destination", ["/media/t/1_abc123/999", "/media/t/1_other/678", "/login"])
+async def test_same_origin_redirect_requires_matching_media_and_gallery(destination: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/media/t/1_abc123/678":
+            return httpx.Response(302, headers={"Location": destination})
+        assert request.url.path == destination
+        # A related-media link can mention the original entry on another page.
+        return httpx.Response(200, text="Related: 1_abc123")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(kaltura.KalturaIntegrationError, match="gallery"):
+            await _gallery_session(client, _gallery_item("1_abc123"))._media_page("1_abc123")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["503", "html", "empty", "repeated", "limit"])
+async def test_no_partial_transcript_on_incomplete_continuation(
+    failure: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(kaltura, "_MAX_DIRECT_WINDOWS", 2)
+    calls = []
+    first = "WEBVTT\n\n02:46:32.000 --> 02:46:35.000\nOne.\n"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path.split("/")[-1])
+        if calls == ["1.vtt"]:
+            return httpx.Response(200, text=first)
+        assert calls == ["1.vtt", "2.vtt"]
+        if failure == "503":
+            return httpx.Response(503)
+        return httpx.Response(200, text={
+            "html": "<html>Service unavailable</html>",
+            "empty": "WEBVTT\n",
+            "repeated": first,
+            "limit": "WEBVTT\n\n05:33:15.000 --> 05:33:18.000\nTwo.\n",
+        }[failure])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(kaltura.KalturaIntegrationError, match="incomplete"):
+            await _gallery_session(client, "")._fetch_vtt("1_caption1", "temporary-ks")
+    assert calls == ["1.vtt", "2.vtt"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry_page", [1, 2])
+async def test_caption_asset_list_and_large_segment_transcript(entry_page: int):
     media_page = """
     <html><head><title>Lecture 4</title></head><body>
       <script id="playerScript">
@@ -240,8 +318,14 @@ async def test_caption_asset_list_and_large_segment_transcript():
     </body></html>
     """
 
+    pages = []
+
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
+        if request.url.path == "/gallery-page":
+            pages.append(request.url.params["page"])
+            assert pages == ["2"]
+            return httpx.Response(200, json={"content": [{"content": _gallery_item("1_abc123")}]})
         if url == "https://kaf.example.edu/media/t/1_abc123/678":
             return httpx.Response(200, text=media_page, request=request)
         if (
@@ -287,7 +371,10 @@ async def test_caption_asset_list_and_large_segment_transcript():
         external_tool_id=45,
         kaf_origin="https://kaf.example.edu",
         channel_url="https://kaf.example.edu/channel/123/678",
-        channel_html="",
+        channel_html=(
+            _gallery_item("1_abc123" if entry_page == 1 else "1_first")
+            + '<script>startEndlessScroller("channelGallery", "/gallery-page");</script>'
+        ),
     )
     try:
         transcript = await session.get_transcript("1_abc123")
@@ -295,6 +382,7 @@ async def test_caption_asset_list_and_large_segment_transcript():
         await session.close()
 
     assert transcript.caption.asset_id == "1_caption1"
+    assert pages == ([] if entry_page == 1 else ["2"])
     assert transcript.used_segment_fallback is False
     assert kaltura.vtt_to_text(transcript.vtt) == "Hello class."
 

@@ -23,6 +23,7 @@ import httpx
 
 from ..core.client import make_canvas_request
 from ..core.config import get_config
+from ..private_http import quiet_http_logs
 
 _USER_AGENT = "Mozilla/5.0 Canvas-MCP-Kaltura/1.0"
 _MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -271,6 +272,17 @@ async def _request(
     No Canvas bearer token is installed on this client. Cookies remain local
     to this one launch and httpx applies its normal cookie-domain rules.
     """
+    with quiet_http_logs():
+        return await _send(client, method, url, allowed_origins, **kwargs)
+
+
+async def _send(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    allowed_origins: set[str],
+    **kwargs: Any,
+) -> httpx.Response:
     try:
         for _ in range(6):
             _require_https(url, what="Kaltura request")
@@ -510,8 +522,9 @@ class KalturaMediaGallerySession:
         await self.close()
 
     async def list_entries(
-        self, max_entries: int = 100
+        self, max_entries: int = 100, *, until_entry: str | None = None
     ) -> tuple[list[KalturaMediaEntry], int | None]:
+        """Stop at the requested limit or once a media lookup has its entry."""
         if max_entries < 1 or max_entries > 500:
             raise KalturaIntegrationError("max_entries must be between 1 and 500.")
 
@@ -521,7 +534,10 @@ class KalturaMediaGallerySession:
                 "Kaltura returned entries from a different gallery."
             )
         unique = {entry.entry_id: entry for entry in entries}
-        if len(unique) >= max_entries or (total is not None and len(unique) >= total):
+        if (
+            len(unique) >= max_entries or (total is not None and len(unique) >= total)
+            or (until_entry is not None and until_entry in unique)
+        ):
             return list(unique.values())[:max_entries], total
 
         match = _ENDLESS_SCROLLER_RE.search(self.channel_html)
@@ -573,7 +589,7 @@ class KalturaMediaGallerySession:
             before = len(unique)
             for entry in more:
                 unique.setdefault(entry.entry_id, entry)
-            if len(unique) == before:
+            if len(unique) == before or (until_entry is not None and until_entry in unique):
                 break
             if total is not None and len(unique) >= total:
                 break
@@ -584,6 +600,11 @@ class KalturaMediaGallerySession:
     async def _media_page(self, entry_id: str) -> str:
         if not _ENTRY_ID_RE.fullmatch(entry_id):
             raise KalturaIntegrationError("Invalid Kaltura entry ID.")
+        entries, _ = await self.list_entries(max_entries=500, until_entry=entry_id)
+        if not any(entry.entry_id == entry_id and entry.gallery_id == self.gallery_id for entry in entries):
+            raise KalturaIntegrationError(
+                "The requested entry was not found in the first 500 items of this gallery."
+            )
         url = f"{self.kaf_origin}/media/t/{entry_id}/{self.gallery_id}"
         response = await _request(
             self.client,
@@ -594,7 +615,16 @@ class KalturaMediaGallerySession:
         )
         if response.status_code != 200:
             raise KalturaIntegrationError("The Kaltura media page could not be loaded.")
-        if entry_id not in response.text:
+        # A redirect can stay on the trusted host but land in a different
+        # course. The title slug may change, the two identifiers may not.
+        if not re.fullmatch(
+            rf"/media/[^/]+/{re.escape(entry_id)}/{re.escape(self.gallery_id)}/?",
+            response.url.path,
+        ):
+            raise KalturaIntegrationError(
+                "The media page does not match the requested entry and gallery."
+            )
+        if not re.search(rf"(?<!\w){re.escape(entry_id)}(?!\w)", response.text):
             raise KalturaIntegrationError(
                 "The Kaltura session is not authorized for the requested media entry."
             )
@@ -720,6 +750,7 @@ class KalturaMediaGallerySession:
         # longer than the window continues in the next index, so keep reading
         # while the last cue ends near the edge of the window just read.
         windows: list[str] = []
+        previous_end = 0.0
         for index in range(1, _MAX_DIRECT_WINDOWS + 1):
             direct_url = (
                 f"{base}/segmentDuration/{_DIRECT_WINDOW_SECONDS}"
@@ -731,20 +762,27 @@ class KalturaMediaGallerySession:
             if response.status_code != 200 or not response.text.lstrip().startswith(
                 "WEBVTT"
             ):
+                if windows:
+                    raise KalturaIntegrationError("Kaltura transcript continuation was incomplete.")
                 break
-            if windows and response.text == windows[-1]:
-                break
+            last_end = _last_cue_end_seconds(response.text)
+            if windows and (last_end is None or last_end <= previous_end):
+                raise KalturaIntegrationError("Kaltura transcript continuation was incomplete.")
             windows.append(response.text)
             if sum(len(part.encode()) for part in windows) > _MAX_RESPONSE_BYTES:
                 raise KalturaIntegrationError(
                     "Kaltura transcript exceeded the size limit."
                 )
-            last_end = _last_cue_end_seconds(response.text)
             if (
                 last_end is None
                 or last_end < index * _DIRECT_WINDOW_SECONDS - _WINDOW_EDGE_SECONDS
             ):
                 break
+            previous_end = last_end
+        else:
+            raise KalturaIntegrationError(
+                "Kaltura transcript is incomplete at the direct download limit."
+            )
         if windows:
             return "\n\n".join(windows), False
 
@@ -822,11 +860,12 @@ async def open_media_gallery(
             "course_id and external_tool_id must be positive integers."
         )
 
-    launch = await make_canvas_request(
-        "GET",
-        f"/courses/{course_id}/external_tools/sessionless_launch",
-        params={"id": str(external_tool_id), "launch_type": "course_navigation"},
-    )
+    with quiet_http_logs():
+        launch = await make_canvas_request(
+            "GET",
+            f"/courses/{course_id}/external_tools/sessionless_launch",
+            params={"id": str(external_tool_id), "launch_type": "course_navigation"},
+        )
     if not isinstance(launch, dict) or "error" in launch:
         raise KalturaIntegrationError(
             "Canvas could not create a sessionless Kaltura launch."
@@ -839,6 +878,7 @@ async def open_media_gallery(
         raise KalturaIntegrationError("Canvas returned an unexpected launch origin.")
 
     client = httpx.AsyncClient(
+        trust_env=False,
         follow_redirects=False,
         timeout=httpx.Timeout(30.0),
         headers={"User-Agent": _USER_AGENT},

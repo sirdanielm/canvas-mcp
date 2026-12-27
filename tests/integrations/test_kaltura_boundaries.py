@@ -359,3 +359,30 @@ async def test_network_error_does_not_expose_signed_url():
             )
     assert "secret-playback-ks" not in str(error.value)
     assert error.value.__suppress_context__ is True
+
+
+@pytest.mark.parametrize("target", ["start?launch=synthetic-launch", "play/ks/synthetic-playback"])
+async def test_private_media_requests_do_not_log_session_data(target, caplog):
+    import logging
+    from contextvars import Context
+
+    caplog.set_level(logging.INFO, logger="httpx")
+    caplog.set_level(logging.DEBUG, logger="httpcore.http11")
+    caplog.set_level(logging.DEBUG, logger="httpcore.http2")
+
+    def handler(request):
+        Context().run(logging.getLogger("httpx").info, "separate context is visible")
+        for name in ("httpcore.http11", "httpcore.http2"):
+            logging.getLogger(name).debug("Set-Cookie: synthetic-cookie")
+        return httpx.Response(200, text="ok")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        response = await kaltura._request(
+            client, "GET", f"https://kaf.example.edu/{target}",
+            allowed_origins={"https://kaf.example.edu"},
+        )
+    logging.getLogger("httpx").info("normal logging restored")
+    assert response.text == "ok"
+    assert "separate context is visible" in caplog.text
+    assert "normal logging restored" in caplog.text
+    assert "synthetic-" not in caplog.text

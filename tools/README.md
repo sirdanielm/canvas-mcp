@@ -3270,6 +3270,11 @@ Returns JSON with `courseId`, `externalToolId`, `galleryId`, `count`,
 | `language_code` | `en` | Preferred caption language |
 | `include_timestamps` | `false` | Return WebVTT instead of plain text |
 
+The recording must appear within the first 500 items of the launched
+gallery. The final media URL must match both the gallery and recording.
+A failed or nonadvancing continuation stops the read. The HTTP client
+keeps signed media URLs and response headers out of its request logs.
+
 Returns entry/gallery/track metadata and a fenced transcript. If the preferred
 language is unavailable, chooses the default or another available track and
 reports its language. Errors cover missing captions, denied access, unsupported
