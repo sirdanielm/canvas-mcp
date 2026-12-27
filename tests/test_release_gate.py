@@ -13,6 +13,7 @@ import tomllib
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -268,7 +269,7 @@ def test_qualification_retains_checked_report(tmp_path, checkout, monkeypatch, c
     suite = ET.fromstring(evidence["test_report_xml"])
     suite.set("hostname", "fictional-host")
 
-    def fake_run(command, **kwargs):
+    def fake_run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         if "--junitxml" not in command:
             return original(command, **kwargs)
         assert kwargs["cwd"] == root
@@ -279,6 +280,7 @@ def test_qualification_retains_checked_report(tmp_path, checkout, monkeypatch, c
             "<testsuites>" + ET.tostring(suite, encoding="unicode") + "</testsuites>",
             encoding="utf-8",
         )
+        return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     qualified = gate.qualify(review, output, root)
@@ -331,13 +333,14 @@ def test_local_stage_events(capsys):
         ("ERROR", RuntimeError("fake-secret")),
         ("COMPLETE", None),
     ):
-        try:
+        if error is None:
             with gate.local_stage("QUALIFY") as state:
-                if error:
-                    raise error
                 state.update(readback_state="VERIFIED", coverage={"passed": 1})
-        except BaseException as caught:
-            assert caught is error
+        else:
+            with pytest.raises(type(error)) as caught:
+                with gate.local_stage("QUALIFY"):
+                    raise error
+            assert caught.value is error
         raw = capsys.readouterr().err
         assert "fake-secret" not in raw
         start, end = map(json.loads, raw.splitlines())
