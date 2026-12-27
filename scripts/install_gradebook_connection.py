@@ -154,7 +154,8 @@ def _add_controls(config_path: Path, controls: list[str], label: str) -> str:
     finally:
         Path(name).unlink(missing_ok=True)
     check = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    assert check["mcp_servers"]["canvas-gradebook"]["enabled_tools"] == new_tools
+    if check["mcp_servers"]["canvas-gradebook"]["enabled_tools"] != new_tools:
+        raise ValueError("Control allowlist readback differs.")
     check["mcp_servers"]["canvas-gradebook"]["enabled_tools"] = enabled
     if check != before:
         raise ValueError("Configuration readback differs.")
@@ -246,9 +247,9 @@ def install(config_path: Path, upgrade: bool = False) -> str:
         os.replace(temporary, config_path)
     finally:
         Path(temporary).unlink(missing_ok=True)
-    if (
-        tomllib.loads(config_path.read_text(encoding="utf-8"))["mcp_servers"]["canvas-gradebook"]
-        != desired
+    observed = config_path.read_bytes()
+    if observed != replacement or (
+        tomllib.loads(observed.decode())["mcp_servers"]["canvas-gradebook"] != desired
     ):
         raise ValueError("Configuration readback did not match.")
     return "Installed protected GET and private EDIT review controls; Canvas publication remains disabled and existing connections preserved."
@@ -279,19 +280,32 @@ if __name__ == "__main__":
         help="Private exact-revision qualification record from scripts/release_gate.py",
     )
     args = parser.parse_args()
-    from release_gate import require_release_evidence
-    try:
-        require_release_evidence(args.release_evidence, ROOT)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        parser.error(f"Release qualification refused: {error}")
+    from release_gate import local_stage, require_release_evidence
+
     if args.add_get_controls and args.add_batch_controls:
         parser.error("Choose one control update per invocation")
-    print(
-        add_batch_controls(args.config)
-        if args.add_batch_controls
-        else (
-            add_get_controls(args.config)
-            if args.add_get_controls
-            else install(args.config, args.upgrade)
-        )
+    mode = (
+        "ADD_BATCH" if args.add_batch_controls else "ADD_GET" if args.add_get_controls
+        else "UPGRADE" if args.upgrade else "INSTALL"
     )
+    try:
+        with local_stage(mode) as event:
+            evidence = require_release_evidence(args.release_evidence, ROOT)
+            event.update(checkpoint=evidence["source_revision"], readback_state="PENDING")
+            result = (
+                add_batch_controls(args.config)
+                if args.add_batch_controls
+                else (
+                    add_get_controls(args.config)
+                    if args.add_get_controls
+                    else install(args.config, args.upgrade)
+                )
+            )
+            unchanged = "no settings changed" in result
+            event.update(
+                readback_state="UNCHANGED" if unchanged else "VERIFIED",
+                coverage={"configuration_updates": int(not unchanged)},
+            )
+    except (OSError, ValueError, subprocess.CalledProcessError, KeyError, TypeError):
+        parser.error("Release qualification refused or installation unverified. Check the private record and configuration before retry.")
+    print(result)
