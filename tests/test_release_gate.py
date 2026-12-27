@@ -337,10 +337,13 @@ def test_local_stage_events(capsys):
             with gate.local_stage("QUALIFY") as state:
                 state.update(readback_state="VERIFIED", coverage={"passed": 1})
         else:
-            with pytest.raises(type(error)) as caught:
+            try:
                 with gate.local_stage("QUALIFY"):
                     raise error
-            assert caught.value is error
+            except type(error) as caught:
+                assert caught is error
+            else:
+                pytest.fail("Release stage suppressed the original exception")
         raw = capsys.readouterr().err
         assert "fake-secret" not in raw
         start, end = map(json.loads, raw.splitlines())
