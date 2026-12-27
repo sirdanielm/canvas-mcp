@@ -476,6 +476,19 @@ def _last_cue_end_seconds(vtt: str) -> float | None:
     return int(hours or 0) * 3600 + int(minutes) * 60 + int(seconds)
 
 
+def _window_end(vtt: str) -> float | None:
+    """A WebVTT header with no cues is valid silence, not a missing response."""
+    lines = vtt.lstrip("\ufeff").strip().splitlines()
+    if not lines or not re.fullmatch(r"WEBVTT(?:[ \t].*)?", lines[0]):
+        raise KalturaIntegrationError("Kaltura caption window was incomplete.")
+    end = _last_cue_end_seconds(vtt)
+    if end is None and any(
+        line.strip() and not line.startswith("X-TIMESTAMP-MAP=") for line in lines[1:]
+    ):
+        raise KalturaIntegrationError("Kaltura caption window was incomplete.")
+    return end
+
+
 def vtt_to_text(vtt: str) -> str:
     """Convert WebVTT cues to readable transcript text."""
     normalized = vtt.replace("\r\n", "\n").replace("\r", "\n")
@@ -762,7 +775,7 @@ class KalturaMediaGallerySession:
         # Use the duration from the matched gallery entry or a finished playlist.
         count = ((duration or 0) + _DIRECT_WINDOW_SECONDS - 1) // _DIRECT_WINDOW_SECONDS
         windows: list[str] = []
-        previous_end = 0.0
+        previous_end: float | None = None
         for index in range(1, min(count, _MAX_DIRECT_WINDOWS) + 1):
             direct_url = (
                 f"{base}/segmentDuration/{_DIRECT_WINDOW_SECONDS}"
@@ -777,20 +790,25 @@ class KalturaMediaGallerySession:
                 if windows:
                     raise KalturaIntegrationError("Kaltura transcript continuation was incomplete.")
                 break
-            last_end = _last_cue_end_seconds(response.text)
-            if last_end is None or (windows and last_end <= previous_end):
-                raise KalturaIntegrationError("Kaltura transcript continuation was incomplete.")
-            if duration is None or last_end > duration + 1:
-                raise KalturaIntegrationError("Kaltura transcript duration is inconsistent.")
+            last_end = _window_end(response.text)
+            # Count silent windows towards coverage without resetting the
+            # last observed cue. Repeated speech windows must still fail.
+            if last_end is not None:
+                if previous_end is not None and last_end <= previous_end:
+                    raise KalturaIntegrationError("Kaltura transcript continuation was incomplete.")
+                if duration is None or last_end > duration + 1:
+                    raise KalturaIntegrationError("Kaltura transcript duration is inconsistent.")
+                previous_end = last_end
             windows.append(response.text)
             if sum(len(part.encode()) for part in windows) > _MAX_RESPONSE_BYTES:
                 raise KalturaIntegrationError(
                     "Kaltura transcript exceeded the size limit."
                 )
-            previous_end = last_end
         if windows:
             if len(windows) != count:
                 raise KalturaIntegrationError("Kaltura transcript is incomplete at the direct download limit.")
+            if previous_end is None:
+                raise KalturaIntegrationError("Kaltura returned no caption cues.")
             return "\n\n".join(windows), False
 
         playlist_url = f"{base}/segmentDuration/300/ks/{encoded_ks}/a.m3u8"
@@ -814,6 +832,7 @@ class KalturaMediaGallerySession:
             )
 
         segments: list[str] = []
+        has_cues = False
         for segment_url in segment_urls:
             segment = await _request(
                 self.client, "GET", segment_url, allowed_origins={caption_origin}
@@ -824,11 +843,15 @@ class KalturaMediaGallerySession:
                 raise KalturaIntegrationError(
                     "Kaltura caption segment download failed."
                 )
+            if _window_end(segment.text) is not None:
+                has_cues = True
             segments.append(segment.text)
             if sum(len(part.encode()) for part in segments) > _MAX_RESPONSE_BYTES:
                 raise KalturaIntegrationError(
                     "Kaltura transcript exceeded the size limit."
                 )
+        if not has_cues:
+            raise KalturaIntegrationError("Kaltura returned no caption cues.")
         return "\n\n".join(segments), True
 
     async def get_transcript(

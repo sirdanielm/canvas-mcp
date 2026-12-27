@@ -3273,8 +3273,9 @@ Returns JSON with `courseId`, `externalToolId`, `galleryId`, `count`,
 The recording must appear within the first 500 items of the launched
 gallery. The final media URL must match both the gallery and recording.
 The gallery duration determines how many caption windows to read. Without
-a usable duration, the reader requires a finished caption playlist. A failed
-or nonadvancing continuation stops the read. The HTTP client
+a usable duration, the reader requires a finished caption playlist. A valid
+silent window counts toward coverage. A failed download, malformed window
+or repeated caption window stops the direct read. The HTTP client
 keeps signed media URLs and response headers out of its request logs.
 
 Returns entry/gallery/track metadata and a fenced transcript. If the preferred

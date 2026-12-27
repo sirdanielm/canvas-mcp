@@ -421,3 +421,57 @@ async def test_unknown_duration_needs_a_finished_playlist(complete):
             with pytest.raises(kaltura.KalturaIntegrationError, match="incomplete"):
                 await session._fetch_vtt("1_caption1", "temporary-ks", duration=None)
             assert seen == ["a.m3u8"]
+
+
+@pytest.mark.parametrize("quiet", [1, 2, 3])
+async def test_known_duration_silent_window_preserves_every_other_cue(quiet):
+    calls = []
+    duration = 10010 if quiet == 2 else 20010
+    count = 2 if quiet == 2 else 3
+    windows = [
+        "00:00:01.000 --> 02:46:30.000\nFirst.",
+        "02:47:00.000 --> 02:47:05.000\nSecond.",
+        "05:33:22.000 --> 05:33:24.000\nThird.",
+    ]
+
+    def handler(request):
+        index = int(request.url.path.split("/")[-1].split(".")[0])
+        calls.append(index)
+        if index == quiet:
+            return httpx.Response(200, text="WEBVTT\n")
+        return httpx.Response(200, text="WEBVTT\n\n" + windows[index - 1] + "\n")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        vtt, fallback = await session_for(client)._fetch_vtt(
+            "1_caption1", "temporary-ks", duration=duration
+        )
+    assert calls == list(range(1, count + 1))
+    assert not fallback
+    assert kaltura.vtt_to_text(vtt).splitlines() == [
+        windows[i - 1].splitlines()[-1] for i in calls if i != quiet
+    ]
+
+
+async def test_silent_middle_window_does_not_hide_later_speech():
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.path.split("/")[-1])
+        return httpx.Response(200, text={
+            "1.vtt": "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nFirst.\n",
+            "2.vtt": "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n",
+            "3.vtt": "WEBVTT\n\n05:33:22.000 --> 05:33:24.000\nLast.\n",
+        }[seen[-1]])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        vtt, _ = await session_for(client)._fetch_vtt("1_caption1", "temporary-ks", duration=20010)
+    assert seen == ["1.vtt", "2.vtt", "3.vtt"]
+    assert kaltura.vtt_to_text(vtt) == "First.\nLast."
+
+
+async def test_entirely_silent_track_does_not_return_a_transcript():
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, text="WEBVTT\n"))
+    ) as client:
+        with pytest.raises(kaltura.KalturaIntegrationError, match="no caption cues"):
+            await session_for(client)._fetch_vtt("1_caption1", "temporary-ks", duration=10010)

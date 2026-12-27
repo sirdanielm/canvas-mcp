@@ -276,7 +276,7 @@ async def test_same_origin_redirect_requires_matching_media_and_gallery(destinat
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["503", "html", "empty", "repeated", "limit"])
+@pytest.mark.parametrize("failure", ["503", "html", "empty", "malformed", "repeated", "limit"])
 async def test_no_partial_transcript_on_incomplete_continuation(
     failure: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -293,7 +293,8 @@ async def test_no_partial_transcript_on_incomplete_continuation(
             return httpx.Response(503)
         return httpx.Response(200, text={
             "html": "<html>Service unavailable</html>",
-            "empty": "WEBVTT\n",
+            "empty": "",
+            "malformed": "WEBVTT\n\nBad payload.\n",
             "repeated": first,
             "limit": "WEBVTT\n\n05:33:15.000 --> 05:33:18.000\nTwo.\n",
         }[failure])
