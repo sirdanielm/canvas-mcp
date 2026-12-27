@@ -131,7 +131,7 @@ async def test_segmented_caption_fallback_checks_every_segment(external_segment)
             first = (
                 "https://foreign.example.edu/leak" if external_segment else "first.vtt"
             )
-            return httpx.Response(200, text=f"#EXTM3U\n{first}\nsecond.vtt\n")
+            return httpx.Response(200, text=f"#EXTM3U\n{first}\nsecond.vtt\n#EXT-X-ENDLIST\n")
         text = "One." if request.url.path.endswith("first.vtt") else "Two."
         return httpx.Response(
             200, text=f"WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n{text}\n"
@@ -141,10 +141,10 @@ async def test_segmented_caption_fallback_checks_every_segment(external_segment)
         session = session_for(client)
         if external_segment:
             with pytest.raises(kaltura.KalturaIntegrationError):
-                await session._fetch_vtt("1_caption1", "temporary-ks")
+                await session._fetch_vtt("1_caption1", "temporary-ks", duration=600)
             assert len(seen) == 2
         else:
-            vtt, fallback = await session._fetch_vtt("1_caption1", "temporary-ks")
+            vtt, fallback = await session._fetch_vtt("1_caption1", "temporary-ks", duration=600)
             assert fallback is True
             assert kaltura.vtt_to_text(vtt) == "One.\nTwo."
     assert all(url.startswith("https://cfvod.kaltura.com/") for url in seen)
@@ -223,16 +223,19 @@ async def test_gallery_pagination_keeps_course_scope_and_limit(wrong_gallery):
 
 
 @pytest.mark.parametrize(
-    ("first_cue_end", "expected_text", "expected_requests"),
+    ("first_cue_end", "duration", "expected_text", "expected_requests"),
     [
         # Ends well inside the first 10,000 second window: one request.
-        ("00:50:00.000", "One.", 1),
+        ("00:50:00.000", 3058, "One.", 1),
         # Ends at the edge of the window: the next window is read too.
-        ("02:46:35.000", "One.\nTwo.", 2),
+        ("02:46:35.000", 10080, "One.\nTwo.", 2),
+        # A long pause before the boundary does not imply completion.
+        ("02:40:00.000", 10080, "One.\nTwo.", 2),
+        ("02:46:35.000", 9999, "One.", 1),
     ],
 )
 async def test_direct_caption_download_reads_past_the_first_window(
-    first_cue_end, expected_text, expected_requests
+    first_cue_end, duration, expected_text, expected_requests
 ):
     seen = []
 
@@ -252,7 +255,7 @@ async def test_direct_caption_download_reads_past_the_first_window(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         vtt, fallback = await session_for(client)._fetch_vtt(
-            "1_caption1", "temporary-ks"
+            "1_caption1", "temporary-ks", duration=duration
         )
 
     assert fallback is False
@@ -386,3 +389,35 @@ async def test_private_media_requests_do_not_log_session_data(target, caplog):
     assert "separate context is visible" in caplog.text
     assert "normal logging restored" in caplog.text
     assert "synthetic-" not in caplog.text
+
+
+@pytest.mark.parametrize(("text", "seconds"), [
+    ("50:58", 3058), ("2:48:00", 10080), ("02:40:00", 9600),
+    ("00:00", None), ("3:61", None), ("1:90:30", None),
+    ("00:00:10 remaining", None), (None, None),
+])
+def test_gallery_duration_requires_an_unambiguous_clock(text, seconds):
+    assert kaltura._duration_seconds(text) == seconds
+
+
+@pytest.mark.parametrize("complete", [False, True])
+async def test_unknown_duration_needs_a_finished_playlist(complete):
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.path.split("/")[-1])
+        if request.url.path.endswith("a.m3u8"):
+            end = "#EXT-X-ENDLIST" if complete else ""
+            return httpx.Response(200, text=f"#EXTM3U\nfirst.vtt\nsecond.vtt\n{end}")
+        return httpx.Response(200, text=f"WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n{seen[-1]}\n")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        session = session_for(client)
+        if complete:
+            body, fallback = await session._fetch_vtt("1_caption1", "temporary-ks", duration=None)
+            assert fallback and kaltura.vtt_to_text(body) == "first.vtt\nsecond.vtt"
+            assert seen == ["a.m3u8", "first.vtt", "second.vtt"]
+        else:
+            with pytest.raises(kaltura.KalturaIntegrationError, match="incomplete"):
+                await session._fetch_vtt("1_caption1", "temporary-ks", duration=None)
+            assert seen == ["a.m3u8"]

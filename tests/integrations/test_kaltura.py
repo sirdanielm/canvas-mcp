@@ -229,7 +229,8 @@ async def test_open_media_gallery_completes_canvas_lti_flow(
 def _gallery_item(entry_id: str) -> str:
     return (
         '<li class="galleryItem">'
-        f'<a class="item_link" href="/media/t/{entry_id}/678">Lecture</a></li>'
+        f'<a class="item_link" href="/media/t/{entry_id}/678">Lecture</a>'
+        '<span class="duration">50:58</span></li>'
     )
 
 
@@ -299,7 +300,9 @@ async def test_no_partial_transcript_on_incomplete_continuation(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(kaltura.KalturaIntegrationError, match="incomplete"):
-            await _gallery_session(client, "")._fetch_vtt("1_caption1", "temporary-ks")
+            await _gallery_session(client, "")._fetch_vtt(
+                "1_caption1", "temporary-ks", duration=20100 if failure == "limit" else 11000,
+            )
     assert calls == ["1.vtt", "2.vtt"]
 
 

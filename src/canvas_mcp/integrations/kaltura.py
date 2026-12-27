@@ -455,8 +455,16 @@ def _choose_caption(
 _DIRECT_WINDOW_SECONDS = 10000
 # 8 windows cover a recording of about 22 hours.
 _MAX_DIRECT_WINDOWS = 8
-_WINDOW_EDGE_SECONDS = 300
 _CUE_END_RE = re.compile(r"-->\s*(?:(\d+):)?(\d{1,2}):(\d{2})(?:[.,]\d+)?")
+
+
+def _duration_seconds(value: str | None) -> int | None:
+    """Use only a positive gallery duration in M:SS or H:MM:SS format."""
+    match = re.fullmatch(r"(?:(\d{1,3}):)?([0-5]?\d):([0-5]\d)", value or "")
+    if not match:
+        return None
+    hours, minutes, seconds = match.groups()
+    return int(hours or 0) * 3600 + int(minutes) * 60 + int(seconds) or None
 
 
 def _last_cue_end_seconds(vtt: str) -> float | None:
@@ -597,11 +605,13 @@ class KalturaMediaGallerySession:
 
         return list(unique.values())[:max_entries], total
 
-    async def _media_page(self, entry_id: str) -> str:
+    async def _media_page(self, entry_id: str) -> tuple[str, int | None]:
         if not _ENTRY_ID_RE.fullmatch(entry_id):
             raise KalturaIntegrationError("Invalid Kaltura entry ID.")
         entries, _ = await self.list_entries(max_entries=500, until_entry=entry_id)
-        if not any(entry.entry_id == entry_id and entry.gallery_id == self.gallery_id for entry in entries):
+        entry = next((item for item in entries if item.entry_id == entry_id
+                      and item.gallery_id == self.gallery_id), None)
+        if entry is None:
             raise KalturaIntegrationError(
                 "The requested entry was not found in the first 500 items of this gallery."
             )
@@ -628,7 +638,7 @@ class KalturaMediaGallerySession:
             raise KalturaIntegrationError(
                 "The Kaltura session is not authorized for the requested media entry."
             )
-        return response.text
+        return response.text, _duration_seconds(entry.duration)
 
     async def _caption_assets(
         self, entry_id: str, *, ks: str, service_url: str
@@ -736,7 +746,9 @@ class KalturaMediaGallerySession:
             raise KalturaIntegrationError("Kaltura returned an invalid caption count.")
         return captions, total
 
-    async def _fetch_vtt(self, caption_asset_id: str, ks: str) -> tuple[str, bool]:
+    async def _fetch_vtt(
+        self, caption_asset_id: str, ks: str, *, duration: int | None,
+    ) -> tuple[str, bool]:
         caption_origin = _configured_origin(
             get_config().kaltura_caption_base_url, what="KALTURA_CAPTION_BASE_URL"
         )
@@ -746,12 +758,12 @@ class KalturaMediaGallerySession:
             "service/caption_captionasset/action/serveWebVTT/"
             f"captionAssetId/{caption_asset_id}"
         )
-        # serveWebVTT is segmented: one request returns one window. A recording
-        # longer than the window continues in the next index, so keep reading
-        # while the last cue ends near the edge of the window just read.
+        # Silence before a window boundary cannot establish the end of a recording.
+        # Use the duration from the matched gallery entry or a finished playlist.
+        count = ((duration or 0) + _DIRECT_WINDOW_SECONDS - 1) // _DIRECT_WINDOW_SECONDS
         windows: list[str] = []
         previous_end = 0.0
-        for index in range(1, _MAX_DIRECT_WINDOWS + 1):
+        for index in range(1, min(count, _MAX_DIRECT_WINDOWS) + 1):
             direct_url = (
                 f"{base}/segmentDuration/{_DIRECT_WINDOW_SECONDS}"
                 f"/ks/{encoded_ks}/segmentIndex/{index}.vtt"
@@ -766,24 +778,19 @@ class KalturaMediaGallerySession:
                     raise KalturaIntegrationError("Kaltura transcript continuation was incomplete.")
                 break
             last_end = _last_cue_end_seconds(response.text)
-            if windows and (last_end is None or last_end <= previous_end):
+            if last_end is None or (windows and last_end <= previous_end):
                 raise KalturaIntegrationError("Kaltura transcript continuation was incomplete.")
+            if duration is None or last_end > duration + 1:
+                raise KalturaIntegrationError("Kaltura transcript duration is inconsistent.")
             windows.append(response.text)
             if sum(len(part.encode()) for part in windows) > _MAX_RESPONSE_BYTES:
                 raise KalturaIntegrationError(
                     "Kaltura transcript exceeded the size limit."
                 )
-            if (
-                last_end is None
-                or last_end < index * _DIRECT_WINDOW_SECONDS - _WINDOW_EDGE_SECONDS
-            ):
-                break
             previous_end = last_end
-        else:
-            raise KalturaIntegrationError(
-                "Kaltura transcript is incomplete at the direct download limit."
-            )
         if windows:
+            if len(windows) != count:
+                raise KalturaIntegrationError("Kaltura transcript is incomplete at the direct download limit.")
             return "\n\n".join(windows), False
 
         playlist_url = f"{base}/segmentDuration/300/ks/{encoded_ks}/a.m3u8"
@@ -792,10 +799,14 @@ class KalturaMediaGallerySession:
         )
         if playlist.status_code != 200:
             raise KalturaIntegrationError("Kaltura caption download failed.")
+        lines = [line.strip() for line in playlist.text.splitlines() if line.strip()]
+        if (
+            not lines or lines[0] != "#EXTM3U" or lines[-1] != "#EXT-X-ENDLIST"
+            or "#EXT-X-ENDLIST" in lines[:-1] or "#EXT-X-GAP" in lines
+        ):
+            raise KalturaIntegrationError("Kaltura caption playlist is incomplete.")
         segment_urls = [
-            urljoin(playlist_url, line.strip())
-            for line in playlist.text.splitlines()
-            if line.strip() and not line.lstrip().startswith("#")
+            urljoin(str(playlist.url), line) for line in lines if not line.startswith("#")
         ]
         if not segment_urls or len(segment_urls) > 100:
             raise KalturaIntegrationError(
@@ -823,11 +834,11 @@ class KalturaMediaGallerySession:
     async def get_transcript(
         self, entry_id: str, *, language_code: str = "en"
     ) -> KalturaTranscript:
-        page = await self._media_page(entry_id)
+        page, duration = await self._media_page(entry_id)
         ks, service_url, title = _parse_player_config(page)
         captions = await self._caption_assets(entry_id, ks=ks, service_url=service_url)
         caption = _choose_caption(captions, language_code)
-        vtt, used_fallback = await self._fetch_vtt(caption.asset_id, ks)
+        vtt, used_fallback = await self._fetch_vtt(caption.asset_id, ks, duration=duration)
         return KalturaTranscript(
             entry_id=entry_id,
             gallery_id=self.gallery_id,
