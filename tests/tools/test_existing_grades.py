@@ -23,6 +23,14 @@ INDIVIDUAL = {
 }
 
 
+@pytest.mark.parametrize("invalid", ["", "0", "000", "bad", " 1"])
+def test_invalid_expected_ids_cannot_match_invalid_response(invalid: str) -> None:
+    from canvas_mcp.core.existing_grades import supported_assignment
+
+    assert not supported_assignment({**INDIVIDUAL, "course_id": invalid}, invalid, "2")
+    assert not supported_assignment({**INDIVIDUAL, "id": invalid}, 1, invalid)
+
+
 def ungraded(uid: int = 3, **fields: Any) -> dict[str, Any]:
     return {
         "assignment_id": 2, "user_id": uid, "score": None, "grade": None,

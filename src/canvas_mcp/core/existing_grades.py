@@ -59,11 +59,15 @@ def _matches_requested(grade: Any, row: dict[str, Any]) -> bool:
 
 def supported_assignment(row: Any, course_id: str | int, assignment_id: str) -> bool:
     """A group-wide grade could affect students outside the checked target set."""
+    expected_course = _id(course_id)
+    expected_assignment = _id(assignment_id)
+    if expected_course is None or expected_assignment is None:
+        return False
     return (
         isinstance(row, dict)
         and "error" not in row
-        and _id(row.get("id")) == _id(assignment_id) is not None
-        and _id(row.get("course_id")) == _id(course_id) is not None
+        and _id(row.get("id")) == expected_assignment
+        and _id(row.get("course_id")) == expected_course
         and "group_category_id" in row and row["group_category_id"] is None
         and row.get("has_sub_assignments", False) is False
         and row.get("moderated_grading") is False
