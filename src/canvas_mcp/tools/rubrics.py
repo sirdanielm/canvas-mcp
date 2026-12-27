@@ -11,9 +11,16 @@ from typing import Any
 from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-from ..core.cache import get_course_code, get_course_id
+from ..core.cache import get_course_code, get_course_id, resolve_numeric_course_id
 from ..core.client import fetch_all_paginated_results, make_canvas_request
 from ..core.dates import format_date, truncate_text
+from ..core.existing_grades import (
+    UNCONFIRMED_GRADE,
+    grade_preflight,
+    grade_readback,
+    supported_assignment,
+    valid_points,
+)
 from ..core.tool_results import FULL_CONTENT_TOOL_META
 from ..core.untrusted_content import (
     FENCE_LEAK_ERROR,
@@ -583,6 +590,36 @@ def format_rubric_response(response: dict[str, Any]) -> str:
         return result
 
 
+def rubric_points(
+    assignment: dict[str, Any], assessment: dict[str, Any],
+) -> float | None:
+    """Only complete, unambiguous rubrics may be sent or confirmed."""
+    criteria = assignment.get("rubric")
+    if not isinstance(criteria, list) or not criteria or len(criteria) != len(assessment):
+        return None
+    seen: set[str] = set()
+    total = 0.0
+    for criterion in criteria:
+        if not isinstance(criterion, dict) or type(criterion.get("id")) not in (int, str):
+            return None
+        key = str(criterion["id"])
+        if not key.strip() or key in seen or "[" in key or "]" in key:
+            return None
+        seen.add(key)
+        item = assessment.get(key)
+        if not isinstance(item, dict) or not valid_points(item.get("points")):
+            return None
+        if "comments" in item and not isinstance(item["comments"], str):
+            return None
+        if "rating_id" in item and type(item["rating_id"]) not in (int, str):
+            return None
+        if type(criterion.get("ignore_for_scoring", False)) is not bool:
+            return None
+        if not criterion.get("ignore_for_scoring"):
+            total += item["points"]
+    return total if math.isfinite(total) else None
+
+
 def rubric_grade_is_confirmed(
     assignment: dict[str, Any], assessment: dict[str, Any], response: dict[str, Any]
 ) -> bool:
@@ -591,33 +628,19 @@ def rubric_grade_is_confirmed(
     Partial assessments or missing rubric metadata cannot establish the expected
     score. A matching score confirms the outcome, not a change or publication.
     """
-    criteria = assignment.get("rubric")
-    if not isinstance(criteria, list) or not criteria:
-        return False
-    try:
-        ids = {str(c["id"]) for c in criteria}
-        if ids != set(assessment):
-            return False
-        expected = sum(
-            float(assessment[str(c["id"])]["points"])
-            for c in criteria if not c.get("ignore_for_scoring", False)
-        )
-        score = response.get("score")
-        if isinstance(score, bool) or not isinstance(score, (int, float)):
-            return False
-        return (
-            response.get("grade") is not None
-            and math.isfinite(expected) and math.isfinite(score)
-            and math.isclose(score, expected, rel_tol=1e-9, abs_tol=1e-6)
-        )
-    except (KeyError, TypeError, ValueError):
-        return False
+    expected = rubric_points(assignment, assessment)
+    score = response.get("score")
+    return (
+        expected is not None and score is not None and valid_points(score)
+        and response.get("grade") is not None
+        and math.isclose(score, expected, rel_tol=1e-9, abs_tol=1e-6)
+    )
 
 
 RUBRIC_GRADE_UNCONFIRMED = (
-    "Rubric grade unconfirmed: the assessment may have been saved, but Canvas's "
+    "Error: Rubric grade unconfirmed: the assessment may have been saved, but Canvas's "
     "returned grade/score could not be verified against the complete rubric. "
-    "Check the submission in Canvas before retrying. No explicit grade was forced."
+    "Reconcile the submission in Canvas. Do not replay. No explicit grade was forced."
 )
 
 
@@ -1210,6 +1233,9 @@ def register_rubric_tools(mcp: FastMCP) -> None:
                               comment: str | None = None) -> str:
         """Submit grades using rubric criteria.
 
+        Only a verified ungraded, non-excused first submission is eligible.
+        Existing scores and later attempts require teacher review.
+
         Criterion IDs often start with an underscore (e.g., "_8027"); look
         up criterion and rating IDs with get_rubric rather than guessing them.
         The rubric must be attached to the assignment and configured for grading (use_for_grading=true).
@@ -1239,7 +1265,9 @@ def register_rubric_tools(mcp: FastMCP) -> None:
             ):
                 return FENCE_LEAK_ERROR
 
-        course_id = await get_course_id(course_identifier)
+        course_id, course_error = await resolve_numeric_course_id(course_identifier)
+        if course_error or course_id is None or not course_id.lstrip("0"):
+            return f"Error: {course_error or 'Could not resolve course.'} No assessment was submitted."
         assignment_id_str = str(assignment_id)
         user_id_str = str(user_id)
 
@@ -1250,7 +1278,7 @@ def register_rubric_tools(mcp: FastMCP) -> None:
             params={"include[]": ["rubric", "rubric_settings"]}
         )
 
-        if "error" in assignment_check:
+        if not supported_assignment(assignment_check, course_id, assignment_id_str):
             return "Error: Could not verify rubric grading settings; no assessment was submitted."
 
         use_rubric_for_grading = assignment_check.get("use_rubric_for_grading") is True
@@ -1268,6 +1296,13 @@ def register_rubric_tools(mcp: FastMCP) -> None:
                 f"Assignment ID: {assignment_id}\n"
             )
 
+        total_points = rubric_points(assignment_check, rubric_assessment)
+        if total_points is None:
+            return "Error: Review the complete rubric and points. No assessment was submitted."
+        comments = {user_id_str.lstrip("0"): comment} if comment else None
+        if reason := await grade_preflight(course_id, assignment_id_str, [user_id_str], comments):
+            return f"Error: {reason} No assessment was submitted."
+
         # Build form data in Canvas's expected format
         form_data = build_rubric_assessment_form_data(rubric_assessment, comment)
 
@@ -1276,24 +1311,20 @@ def register_rubric_tools(mcp: FastMCP) -> None:
             "put",
             f"/courses/{course_id}/assignments/{assignment_id_str}/submissions/{user_id_str}",
             data=form_data,
-            use_form_data=True
+            use_form_data=True, retry_rate_limits=False,
         )
 
-        if "error" in response:
-            return f"Error submitting rubric grade: {response['error']}"
+        if not isinstance(response, dict) or "error" in response:
+            return UNCONFIRMED_GRADE
 
         if not rubric_grade_is_confirmed(assignment_check, rubric_assessment, response):
             return RUBRIC_GRADE_UNCONFIRMED
 
-        # Get assignment details for confirmation
-        assignment_response = await make_canvas_request(
-            "get", f"/courses/{course_id}/assignments/{assignment_id_str}"
-        )
-        assignment_name = assignment_response.get("name", "Unknown Assignment") if "error" not in assignment_response else "Unknown Assignment"
-
-        # Calculate total points from rubric assessment
-        total_points = sum(criterion.get("points", 0) for criterion in rubric_assessment.values())
-
+        if not await grade_readback(
+            make_canvas_request, course_id, assignment_id_str, user_id_str, response, comment
+        ):
+            return UNCONFIRMED_GRADE
+        assignment_name = assignment_check.get("name", "Unknown Assignment")
         course_display = await get_course_code(course_id) or course_identifier
 
         result = "Rubric Grade Submitted Successfully!\n\n"
@@ -1306,7 +1337,7 @@ def register_rubric_tools(mcp: FastMCP) -> None:
         result += f"Graded At: {format_date(response.get('graded_at'))}\n"
 
         if comment:
-            result += f"Overall Comment: {comment}\n"
+            result += "Overall comment verified.\n"
 
         result += "\nRubric Assessment Summary:\n"
         for criterion_id, assessment in rubric_assessment.items():
@@ -1317,7 +1348,7 @@ def register_rubric_tools(mcp: FastMCP) -> None:
             if rating_id:
                 result += f" (Rating: {rating_id})"
             if comments:
-                result += f"\n    Comment: {truncate_text(comments, 100)}"
+                result += "\n    Criterion comment included in the request."
             result += "\n"
 
         return result

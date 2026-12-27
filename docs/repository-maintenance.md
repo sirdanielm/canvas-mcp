@@ -29,6 +29,36 @@ the reusable ordinary participation receiver is maintained source from
 owner bindings and exact installation/target qualification remain separate.
 Git maintenance clears no source, teacher-review or delivery hold.
 
+## Upstream integration
+
+The merge of [upstream 40074bd](https://github.com/vishalsachdev/canvas-mcp/commit/40074bdd9d8d48990b54903f85663a8b18775342)
+into the fork at `2f4ae47` keeps both histories. The fork carries these decisions
+forward when comparing future upstream changes.
+
+- Use the planner in student and combined profiles. Validate course IDs and
+  restrict links to the caller's Canvas course. Keep runtime identity, draft
+  validation, conditional description edits, private exports from PR #131,
+  and the fork's separate gradebook and writer profiles.
+- Include upstream's optional Kaltura gallery and caption readers. Both
+  default to off. Enabling them for the general server has no effect on
+  the separate authoring profiles. External captions may contain personal
+  information. See [media access](../tools/README.md#optional-kaltura-media-gallery).
+- Check every general grading target before sending. Report held request
+  positions together once the complete read is verified. Preserve all prior
+  grades, including zeros. A missing grader or an earlier timestamp cannot
+  establish permission to replace a grade. The general tools have no approved
+  replacement binding. Keep later attempts and uncertain outcomes for review.
+  Another grader could still edit Canvas between a read and a write.
+  See [rubric behavior](rubric-api-behavior.md#assessments-and-grades).
+- Carry over the Docker image digest, Node type definitions, pinned action
+  revisions, alternate CLI name and historical hosted setup guidance. Keep
+  local security constraints, release numbering, trigger conditions, review
+  rules, permissions and write allowlists. The upstream site publishing
+  schedule would deploy and write to the default branch. It stays upstream
+  along with project branding, usage statistics and upstream task history.
+  Preserve local hooks and triage records. Derive tool counts from this
+  fork's manifest.
+
 ## Settings evidence
 
 Use the existing private operator/d0t ledger; do not create a competing public

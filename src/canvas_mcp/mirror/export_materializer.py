@@ -9,20 +9,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 import re
 import sys
 import time
 import zipfile
-from collections.abc import Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import urlsplit
 
 import httpx
+
+from ..private_http import quiet_http_logs
 
 MAX_BYTES = 12 * 1024 * 1024
 MAX_INPUT_BYTES = 64 * 1024
@@ -42,41 +40,6 @@ FORMATS = {
     ),
 }
 HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+oaiusercontent\.com\Z")
-_QUIET_REFERENCE: ContextVar[bool] = ContextVar("quiet_export_reference", default=False)
-
-
-class _ReferenceLogFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        return not _QUIET_REFERENCE.get()
-
-
-@contextmanager
-def _quiet_dependency_logs() -> Iterator[None]:
-    # Ancestor logger filters do not filter propagated child records. Include
-    # actual emitters, including HTTPcore's DEBUG response-header traces.
-    names = {
-        "httpx",
-        "httpcore",
-        "httpcore.connection",
-        "httpcore.http11",
-        "httpcore.http2",
-    }
-    names.update(
-        name
-        for name in list(logging.Logger.manager.loggerDict)
-        if name.startswith(("httpx.", "httpcore."))
-    )
-    loggers = [logging.getLogger(name) for name in names]
-    guard = _ReferenceLogFilter()
-    token = _QUIET_REFERENCE.set(True)
-    try:
-        for logger in loggers:
-            logger.addFilter(guard)
-        yield
-    finally:
-        for logger in loggers:
-            logger.removeFilter(guard)
-        _QUIET_REFERENCE.reset(token)
 
 
 class MaterializationError(Exception):
@@ -230,7 +193,7 @@ def materialize_export(
             auth=None,
         )
         with (
-            _quiet_dependency_logs(),
+            quiet_http_logs(),
             client,
             client.stream(
                 "GET",

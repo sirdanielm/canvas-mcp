@@ -2,6 +2,7 @@
 
 import sys
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -17,12 +18,13 @@ def reset_config_between_tests(monkeypatch):
     from its environment; later tests that patch env vars (e.g. anonymization
     toggles) would silently read stale config.
 
-    Also pins ACCESSIBILITY_CHECKERS to its default so a developer's .env or
+    Also pins KALTURA_ENABLED and ACCESSIBILITY_CHECKERS to their defaults so a developer's .env or
     shell (e.g. ``ACCESSIBILITY_CHECKERS=none``, a supported setting since
     #325) cannot shrink the registry under the suite. Tests of the gate itself
     override this through their own fixture.
     """
     monkeypatch.setenv("ACCESSIBILITY_CHECKERS", "ufixit")
+    monkeypatch.setenv("KALTURA_ENABLED", "false")
     reset_config()
     yield
     reset_config()
@@ -235,3 +237,21 @@ def _module_for_platform(module_path: Path, parent: pytest.Collector, platform: 
 
 def pytest_pycollect_makemodule(module_path: Path, parent: pytest.Collector):
     return _module_for_platform(module_path, parent, sys.platform)
+
+
+@pytest.fixture
+def no_existing_grades(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def ungraded(endpoint: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        return [
+            {"user_id": int(uid), "assignment_id": int(params["assignment_ids[]"][0]),
+             "assignment": {"id": int(params["assignment_ids[]"][0]), "course_id": int(endpoint.split("/")[2]),
+                            "published": True, "group_category_id": None,
+                            "anonymous_grading": False, "moderated_grading": False},
+             "submission_comments": [], "score": None, "grade": None, "excused": False,
+             "attempt": 1, "workflow_state": "submitted"}
+            for uid in params["student_ids[]"]
+        ]
+
+    monkeypatch.setattr(
+        "canvas_mcp.core.existing_grades.fetch_all_paginated_results", AsyncMock(side_effect=ungraded)
+    )
