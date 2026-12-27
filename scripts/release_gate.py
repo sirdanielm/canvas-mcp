@@ -48,6 +48,8 @@ REQUIRED_TESTS = (
     "tests/test_release_gate.py::test_no_evidence_rejects_before_configuration_or_backup",
     "tests/test_release_gate.py::test_invalid_candidate_holds_every_install_mode",
     "tests/test_release_gate.py::test_matching_fixture_evidence_admits_existing_safe_installer",
+    "tests/test_release_gate.py::test_first_mcp_connection",
+    "tests/test_release_gate.py::test_custom_connection_refused_before_writes",
     "tests/test_release_gate.py::test_report_counts_reject_skip_and_missing_test",
     "tests/test_release_gate.py::test_different_runtime_checkout_is_held",
     "tests/test_release_gate.py::test_incomplete_passing_subset_refused",
@@ -60,6 +62,7 @@ REQUIRED_TESTS = (
 # Pin parameter IDs as well as function names. A partially deselected run may
 # otherwise pass even with the right total number of green tests.
 PARAMETERS = {
+    "test_first_mcp_connection": ("empty", "settings"),
     "test_hard_interruption_retains_blocking_intent_and_never_resends": (
         "crash_before_commit",
         "crash_after_commit",
@@ -337,7 +340,11 @@ def private_report(path: Path) -> str:
 
 
 def qualify(
-    review_path: Path, output_path: Path, root: Path = ROOT, *, event: dict | None = None
+    review_path: Path,
+    output_path: Path,
+    root: Path = ROOT,
+    *,
+    event: dict | None = None,
 ) -> dict:
     if review_path.resolve().is_relative_to(root.resolve()):
         raise ValueError("Keep the private review outside this checkout.")

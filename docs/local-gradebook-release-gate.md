@@ -69,6 +69,9 @@ is skipped. No queue or paid path exists here, so waiting time and billing
 are null. New model calls, tokens and estimated model cost are zero for these
 commands only. Infrastructure costs are unobserved.
 
+Initial installation can add the first MCP server to an existing configuration.
+A different launcher or custom connection is held before any backup or change.
+Once a backup or configuration write can begin, an unverified result is unknown.
 A missing terminal event or unknown result requires reconciliation against the
 existing evidence, backup and configuration before a fresh invocation. There
 is no automatic restart. A new run gets a distinct ID. The installer checks

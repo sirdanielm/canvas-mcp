@@ -198,6 +198,54 @@ def test_matching_fixture_evidence_admits_existing_safe_installer(invocation):
     assert len(list(config.parent.glob("config.before-*.toml"))) == 1
 
 
+@pytest.mark.parametrize(
+    "original",
+    [b"", b"# Keep these settings\r\n[features]\r\nexample = true\r\n"],
+    ids=["empty", "settings"],
+)
+def test_first_mcp_connection(invocation, original):
+    config, path, base, root = invocation
+    config.write_bytes(original)
+    cmd = [*base, "--release-evidence", str(path)]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stderr.splitlines()[-1])["stage_status"] == "COMPLETE"
+    installed = config.read_bytes()
+    assert installed.startswith(original)
+    expected = tomllib.loads(original.decode())
+    template = root / "config/sdm-gradebook.toml.example"
+    expected.update(tomllib.loads(template.read_text(encoding="utf-8")))
+    assert tomllib.loads(installed.decode()) == expected
+    replay = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    assert json.loads(replay.stderr.splitlines()[-1])["stage_status"] == "SKIPPED"
+    assert config.read_bytes() == installed
+    backups = list(config.parent.glob("config.before-*.toml"))
+    assert len(backups) == 1 and backups[0].read_bytes() == original
+
+
+def test_custom_connection_refused_before_writes(invocation):
+    config, path, base, root = invocation
+    template = root / "config/sdm-gradebook.toml.example"
+    original = (
+        template.read_text(encoding="utf-8")
+        .replace("sdm_gradebook_launcher.py", "custom_read_only.py")
+        .encode()
+    )
+    config.write_bytes(original)
+    for args in ([], ["--upgrade"], ["--add-get-controls"], ["--add-batch-controls"]):
+        result = subprocess.run(
+            [*base, "--release-evidence", str(path), *args],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 2
+        terminal = json.loads(result.stderr.splitlines()[1])
+        assert terminal["stage_status"] == "HELD"
+        assert terminal["readback_state"] == "NOT_ATTEMPTED"
+        assert config.read_bytes() == original
+        assert not list(config.parent.glob("config.before-*.toml"))
+
+
 def test_report_counts_reject_skip_and_missing_test():
     evidence = example_evidence("a" * 40)
     gate.validate_evidence(evidence, "a" * 40)
@@ -373,7 +421,7 @@ def test_local_stage_events(capsys):
             assert end["coverage"] == {"passed": 1}
 
 
-def test_changed_allowlist_readback_is_refused(invocation, monkeypatch):
+def test_changed_allowlist_readback_is_refused(invocation, monkeypatch, capsys):
     config, _, _, root = invocation
     spec = importlib.util.spec_from_file_location(
         "installer", root / "scripts/install_gradebook_connection.py"
@@ -395,7 +443,11 @@ def test_changed_allowlist_readback_is_refused(invocation, monkeypatch):
 
     monkeypatch.setattr(installer.os, "replace", stale_readback)
     with pytest.raises(ValueError, match="allowlist readback"):
-        installer.add_get_controls(config)
+        with gate.local_stage("ADD_GET") as event:
+            installer.add_get_controls(config, event=event)
+    terminal = json.loads(capsys.readouterr().err.splitlines()[-1])
+    assert terminal["stage_status"] == terminal["readback_state"] == "UNKNOWN"
+    assert terminal["next_action"] == "RECONCILE"
 
 
 def test_masked_launcher_is_held(checkout):

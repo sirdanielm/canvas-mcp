@@ -75,7 +75,9 @@ def _recognized_arguments(args: object, template: list[str]) -> bool:
     return True
 
 
-def _add_controls(config_path: Path, controls: list[str], label: str) -> str:
+def _add_controls(
+    config_path: Path, controls: list[str], label: str, event: dict | None
+) -> str:
     """Add only protected GET control names; preserve custom push/comment gates."""
     if config_path.is_symlink():
         raise ValueError("Refusing to replace a symlinked configuration.")
@@ -84,9 +86,9 @@ def _add_controls(config_path: Path, controls: list[str], label: str) -> str:
     entry = before.get("mcp_servers", {}).get("canvas-gradebook")
     if not isinstance(entry, dict):
         raise ValueError("Existing gradebook connection is required.")
-    template = tomllib.loads((ROOT / "config/sdm-gradebook.toml.example").read_text(encoding="utf-8"))[
-        "mcp_servers"
-    ]["canvas-gradebook"]
+    template = tomllib.loads(
+        (ROOT / "config/sdm-gradebook.toml.example").read_text(encoding="utf-8")
+    )["mcp_servers"]["canvas-gradebook"]
     if (
         entry.get("command") != template["command"]
         or entry.get("cwd") != template["cwd"]
@@ -126,6 +128,8 @@ def _add_controls(config_path: Path, controls: list[str], label: str) -> str:
     after["mcp_servers"]["canvas-gradebook"]["enabled_tools"] = enabled
     if after != before:
         raise ValueError("Unrelated settings changed; installation refused.")
+    if event is not None:
+        event["readback_state"] = "PENDING"
     backup = config_path.with_name(
         "config.before-"
         + label.lower()
@@ -162,11 +166,11 @@ def _add_controls(config_path: Path, controls: list[str], label: str) -> str:
     return f"Added {label} controls; all existing push, comment and connection settings preserved."
 
 
-def add_get_controls(config_path: Path) -> str:
-    return _add_controls(config_path, GET_CONTROLS, "get")
+def add_get_controls(config_path: Path, *, event: dict | None = None) -> str:
+    return _add_controls(config_path, GET_CONTROLS, "get", event)
 
 
-def add_batch_controls(config_path: Path) -> str:
+def add_batch_controls(config_path: Path, *, event: dict | None = None) -> str:
     """Expose reviewed batches only within already enabled publication channels."""
     if config_path.is_symlink():
         raise ValueError("Refusing to replace a symlinked configuration.")
@@ -179,15 +183,19 @@ def add_batch_controls(config_path: Path) -> str:
     controls = list(BATCH_REVIEW_TOOLS)
     if "--enable-push" in args or "--enable-comments" in args:
         controls += BATCH_WRITE_TOOLS
-    return _add_controls(config_path, controls, "batch")
+    return _add_controls(config_path, controls, "batch", event)
 
 
-def install(config_path: Path, upgrade: bool = False) -> str:
+def install(
+    config_path: Path, upgrade: bool = False, *, event: dict | None = None
+) -> str:
     if config_path.is_symlink():
         raise ValueError("Refusing to replace a symlinked configuration.")
     original = config_path.read_bytes()
     parsed = tomllib.loads(original.decode())
-    addition = (ROOT / "config" / "sdm-gradebook.toml.example").read_text(encoding="utf-8")
+    addition = (ROOT / "config" / "sdm-gradebook.toml.example").read_text(
+        encoding="utf-8"
+    )
     desired = tomllib.loads(addition)["mcp_servers"]["canvas-gradebook"]
     newline = "\r\n" if b"\r\n" in original else "\n"
     formatted_addition = addition.replace("\n", newline)
@@ -218,13 +226,14 @@ def install(config_path: Path, upgrade: bool = False) -> str:
         if replacements != 1:
             raise ValueError("Cannot safely locate the existing gradebook table.")
         replacement = updated.encode()
-        parsed["mcp_servers"].pop("canvas-gradebook")
     else:
         replacement = original + newline.encode() + formatted_addition.encode()
-    check = tomllib.loads(replacement.decode())
-    check["mcp_servers"].pop("canvas-gradebook")
-    if check != parsed:
+    # A first connection also creates the enclosing mcp_servers table.
+    parsed.setdefault("mcp_servers", {})["canvas-gradebook"] = desired
+    if tomllib.loads(replacement.decode()) != parsed:
         raise ValueError("Unrelated settings changed; installation refused.")
+    if event is not None:
+        event["readback_state"] = "PENDING"
     stamp = hashlib.sha256(original).hexdigest()[:12]
     backup = config_path.with_name(f"config.before-gradebook-{stamp}.toml")
     if not backup.exists():
@@ -248,9 +257,7 @@ def install(config_path: Path, upgrade: bool = False) -> str:
     finally:
         Path(temporary).unlink(missing_ok=True)
     observed = config_path.read_bytes()
-    if observed != replacement or (
-        tomllib.loads(observed.decode())["mcp_servers"]["canvas-gradebook"] != desired
-    ):
+    if observed != replacement or tomllib.loads(observed.decode()) != parsed:
         raise ValueError("Configuration readback did not match.")
     return "Installed protected GET and private EDIT review controls; Canvas publication remains disabled and existing connections preserved."
 
@@ -276,7 +283,9 @@ if __name__ == "__main__":
         help="Add reviewed batch tools while retaining existing score/comment enablement",
     )
     parser.add_argument(
-        "--release-evidence", type=Path, required=True,
+        "--release-evidence",
+        type=Path,
+        required=True,
         help="Private exact-revision qualification record from scripts/release_gate.py",
     )
     args = parser.parse_args()
@@ -285,20 +294,25 @@ if __name__ == "__main__":
     if args.add_get_controls and args.add_batch_controls:
         parser.error("Choose one control update per invocation")
     mode = (
-        "ADD_BATCH" if args.add_batch_controls else "ADD_GET" if args.add_get_controls
-        else "UPGRADE" if args.upgrade else "INSTALL"
+        "ADD_BATCH"
+        if args.add_batch_controls
+        else (
+            "ADD_GET"
+            if args.add_get_controls
+            else "UPGRADE" if args.upgrade else "INSTALL"
+        )
     )
     try:
         with local_stage(mode) as event:
             evidence = require_release_evidence(args.release_evidence, ROOT)
-            event.update(checkpoint=evidence["source_revision"], readback_state="PENDING")
+            event.update(checkpoint=evidence["source_revision"])
             result = (
-                add_batch_controls(args.config)
+                add_batch_controls(args.config, event=event)
                 if args.add_batch_controls
                 else (
-                    add_get_controls(args.config)
+                    add_get_controls(args.config, event=event)
                     if args.add_get_controls
-                    else install(args.config, args.upgrade)
+                    else install(args.config, args.upgrade, event=event)
                 )
             )
             unchanged = "no settings changed" in result
@@ -307,5 +321,7 @@ if __name__ == "__main__":
                 coverage={"configuration_updates": int(not unchanged)},
             )
     except (OSError, ValueError, subprocess.CalledProcessError, KeyError, TypeError):
-        parser.error("Release qualification refused or installation unverified. Check the private record and configuration before retry.")
+        parser.error(
+            "Release qualification refused or installation unverified. Check the private record and configuration before retry."
+        )
     print(result)

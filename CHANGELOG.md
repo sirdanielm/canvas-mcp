@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Require [local qualification](docs/local-gradebook-release-gate.md) before
   the gradebook installer CLI changes a connection. Check the clean target
   checkout, independent review reference, and complete offline test report.
-  Log local checks and configuration readback separately from runtime adoption.
+  Support configurations with no existing MCP servers. Record a rejected
+  custom binding before any write and distinguish it from a write that needs
+  verification. Log configuration readback separately from runtime adoption.
   [#128](https://github.com/sirdanielm/canvas-mcp/pull/128) leaves hosted
   checks, installation authority and publication permissions unchanged.
 
