@@ -258,7 +258,7 @@ def test_report_integrity():
             gate.validate_evidence(evidence, revision)
 
 
-def test_qualification_retains_checked_report(tmp_path, checkout, monkeypatch):
+def test_qualification_retains_checked_report(tmp_path, checkout, monkeypatch, capsys):
     root, revision = checkout
     review = tmp_path / "review.json"
     evidence = example_evidence(revision)
@@ -290,6 +290,25 @@ def test_qualification_retains_checked_report(tmp_path, checkout, monkeypatch):
     with pytest.raises(ValueError):
         gate.qualify(review, output, root)
     assert output.read_bytes() == before
+    # Losing readback after an exclusive write leaves a real receipt. Preserve
+    # it for reconciliation even though this run cannot claim verification.
+    uncertain = tmp_path / "uncertain.json"
+    read = gate.read_json
+
+    def mismatched_read(path: Path) -> dict:
+        return {} if path == uncertain else read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gate, "read_json", mismatched_read)
+        with pytest.raises(ValueError, match="readback failed"):
+            with gate.local_stage("QUALIFY") as state:
+                gate.qualify(review, uncertain, root, event=state)
+    terminal = json.loads(capsys.readouterr().err.splitlines()[-1])
+    assert terminal["stage_status"] == terminal["readback_state"] == "UNKNOWN"
+    assert terminal["next_action"] == "RECONCILE"
+    assert terminal["checkpoint"] == revision
+    assert read(uncertain) == qualified
+
     suite.remove(suite[0])
     with pytest.raises(ValueError):
         gate.qualify(review, tmp_path / "filtered.json", root)

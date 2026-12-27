@@ -336,7 +336,9 @@ def private_report(path: Path) -> str:
     return ET.tostring(suite, encoding="unicode")
 
 
-def qualify(review_path: Path, output_path: Path, root: Path = ROOT) -> dict:
+def qualify(
+    review_path: Path, output_path: Path, root: Path = ROOT, *, event: dict | None = None
+) -> dict:
     if review_path.resolve().is_relative_to(root.resolve()):
         raise ValueError("Keep the private review outside this checkout.")
     revision = clean_revision(root)
@@ -401,10 +403,16 @@ def qualify(review_path: Path, output_path: Path, root: Path = ROOT) -> dict:
             encoding="utf-8",
             opener=lambda path, flags: os.open(path, flags, 0o600),
         ) as file:
+            if event is not None:
+                event.update(
+                    checkpoint=revision, coverage=counts, readback_state="PENDING"
+                )
             json.dump(evidence, file, indent=2)
             file.write("\n")
         if read_json(output_path) != evidence:
             raise ValueError("Qualification evidence readback failed.")
+        if event is not None:
+            event["readback_state"] = "VERIFIED"
         return evidence
 
 
@@ -415,12 +423,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         with local_stage("QUALIFY") as event:
-            evidence = qualify(args.review, args.output)
-            event.update(
-                checkpoint=evidence["source_revision"],
-                readback_state="VERIFIED",
-                coverage=evidence["test_result"],
-            )
+            qualify(args.review, args.output, event=event)
     except (ValueError, OSError, ET.ParseError, subprocess.CalledProcessError):
         parser.error(
             "Qualification failed. Inspect the private review, test output and evidence before retry."
