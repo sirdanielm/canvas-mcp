@@ -8,13 +8,14 @@ from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal, cast
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin
 
 import httpx
 
 from .anonymization import anonymize_response_data, scrub_identity
 from .credentials import get_request_credentials, is_http_request_active
 from .logging import log_debug, log_error, log_warning, sanitize_url
+from .pagination import pagination_links
 from .write_outcome import NO_WRITE_STATUSES, RequestFailure, WriteOutcome
 
 # Rate limit retry configuration
@@ -690,8 +691,16 @@ async def make_canvas_request(
                     response.raise_for_status()
                     result = response.json()
                     if _pagination is not None:
-                        _pagination["current"] = str(response.request.url)
-                        _pagination["next"] = response.links.get("next", {}).get("url")
+                        try:
+                            continuation = pagination_links(response).get("next")
+                            _pagination["current"] = str(response.request.url)
+                            _pagination["next"] = (
+                                urljoin(str(response.request.url), continuation)
+                                if continuation else None
+                            )
+                        except ValueError:
+                            log_data_access(method, endpoint, "error", "invalid pagination")
+                            return {"error": "Invalid or ambiguous pagination link; no partial result returned"}
 
                     if _comment_check is not None and "next" not in response.links:
                         _comment_check.verified = _matches_one_comment(result, _comment_check.expected)
