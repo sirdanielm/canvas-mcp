@@ -82,6 +82,21 @@ def safe_coverage(value: Any) -> dict[str, Any]:
 def artifact(state_dir: Path, kind: str, artifact_id: str | None) -> dict[str, Any]:
     if kind not in {"refresh", "receipt"} or not isinstance(artifact_id, str) or not HEX.fullmatch(artifact_id):
         raise DesktopHold("Verified receipt reference is missing.")
+    if kind == "refresh":
+        # Preserve the existing desktop verification path while sharing the
+        # exact native Store archive reader (no parallel decompressor).
+        sys.path.insert(0, str(ROOT / "src"))
+        try:
+            from canvas_mcp.gradebook.refresh_archive import archived_bytes, decode_archive
+            from canvas_mcp.gradebook.client import GradebookError
+            try:
+                raw = archived_bytes(state_dir.absolute(), artifact_id)
+                if raw is not None:
+                    return decode_archive(raw, artifact_id)
+            except GradebookError as exc:
+                raise DesktopHold("Saved refresh evidence failed its integrity check.") from exc
+        finally:
+            sys.path.pop(0)
     value = load_json(state_dir / f"{kind}-{artifact_id}.json")
     if digest(value) != artifact_id:
         raise DesktopHold("Saved refresh evidence failed its integrity check.")
