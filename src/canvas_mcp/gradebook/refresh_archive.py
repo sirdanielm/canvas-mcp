@@ -4,6 +4,7 @@ The binding is private state, never source. A native artifact ID remains the
 canonical semantic digest; the additional raw and gzip pins are independent
 integrity claims. A missing primary is the only permitted fallback condition.
 """
+
 from __future__ import annotations
 
 import json
@@ -12,7 +13,13 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ._gal_pinned_storage import PinnedStorage, StorageHold, _Missing, _open_path, _parts
+from ._gal_pinned_storage import (
+    PinnedStorage,
+    StorageHold,
+    _Missing,
+    _open_path,
+    _parts,
+)
 from .client import GradebookError
 from .model import digest
 
@@ -60,27 +67,51 @@ def _bounded(fd: int, size: int) -> bytes:
 
 
 def _index(storage: PinnedStorage, cfg: dict[str, Any], root: Path) -> dict[str, Any]:
-    _check(set(cfg) == {"schema", "store_root", "archive_root", "index_sha256", "index_length"}
-           and type(cfg["schema"]) is int and cfg["schema"] == 1
-           and cfg["store_root"] == str(root) and _hex(cfg["index_sha256"])
-           and _n(cfg["index_length"], MAX_INDEX))
+    _check(
+        set(cfg)
+        == {"schema", "store_root", "archive_root", "index_sha256", "index_length"}
+        and type(cfg["schema"]) is int
+        and cfg["schema"] == 1
+        and cfg["store_root"] == str(root)
+        and _hex(cfg["index_sha256"])
+        and _n(cfg["index_length"], MAX_INDEX)
+    )
     # Archive lives in a distinct private root, never within the source store.
     archive = Path(cfg["archive_root"])
-    _check(archive.is_absolute() and not archive.is_relative_to(root) and not root.is_relative_to(archive))
-    raw = storage.read({"relative": "index.json", "encoding": "raw", "length": cfg["index_length"]},
-                       cfg["index_sha256"], MAX_INDEX)
+    _check(
+        archive.is_absolute()
+        and not archive.is_relative_to(root)
+        and not root.is_relative_to(archive)
+    )
+    raw = storage.read(
+        {"relative": "index.json", "encoding": "raw", "length": cfg["index_length"]},
+        cfg["index_sha256"],
+        MAX_INDEX,
+    )
     index = _json(raw)
-    _check(set(index) == {"schema", "store_root", "entries"} and type(index["schema"]) is int
-           and index["schema"] == 1 and index["store_root"] == str(root)
-           and type(index["entries"]) is dict and 0 < len(index["entries"]) <= 4000)
+    _check(
+        set(index) == {"schema", "store_root", "entries"}
+        and type(index["schema"]) is int
+        and index["schema"] == 1
+        and index["store_root"] == str(root)
+        and type(index["entries"]) is dict
+        and 0 < len(index["entries"]) <= 4000
+    )
     seen_raw, seen_gzip = set(), set()
     for ident, p in index["entries"].items():
-        _check(_hex(ident) and type(p) is dict and set(p) == {
-            "sha256", "length", "encoded_sha256", "encoded_length"}
-            and _hex(p["sha256"]) and _hex(p["encoded_sha256"])
-            and _n(p["length"], MAX_ARTIFACT) and _n(p["encoded_length"], MAX_ARTIFACT)
-            and p["sha256"] not in seen_raw and p["encoded_sha256"] not in seen_gzip)
-        seen_raw.add(p["sha256"]);seen_gzip.add(p["encoded_sha256"])
+        _check(
+            _hex(ident)
+            and type(p) is dict
+            and set(p) == {"sha256", "length", "encoded_sha256", "encoded_length"}
+            and _hex(p["sha256"])
+            and _hex(p["encoded_sha256"])
+            and _n(p["length"], MAX_ARTIFACT)
+            and _n(p["encoded_length"], MAX_ARTIFACT)
+            and p["sha256"] not in seen_raw
+            and p["encoded_sha256"] not in seen_gzip
+        )
+        seen_raw.add(p["sha256"])
+        seen_gzip.add(p["encoded_sha256"])
     return index["entries"]
 
 
@@ -122,13 +153,29 @@ def archived_bytes(root: Path, artifact_id: str) -> bytes | None:
             if artifact_id not in entries:
                 return None
             p = entries[artifact_id]
-            locator = {"relative": f"objects/refresh-{artifact_id}.json.gz",
-                       "encoding": "gzip", "length": p["length"],
-                       "encoded_sha256": p["encoded_sha256"], "encoded_length": p["encoded_length"],
-                       "legacy_path": str(root / f"refresh-{artifact_id}.json")}
-            raw = store.read(locator, p["sha256"], MAX_ARTIFACT, max_encoded_bytes=MAX_ARTIFACT)
+            locator = {
+                "relative": f"objects/refresh-{artifact_id}.json.gz",
+                "encoding": "gzip",
+                "length": p["length"],
+                "encoded_sha256": p["encoded_sha256"],
+                "encoded_length": p["encoded_length"],
+                "legacy_path": str(root / f"refresh-{artifact_id}.json"),
+            }
+            raw = store.read(
+                locator, p["sha256"], MAX_ARTIFACT, max_encoded_bytes=MAX_ARTIFACT
+            )
             return raw
     except _Missing as exc:
         raise GradebookError("Refresh archive binding changed.") from exc
-    except (StorageHold, OSError, ValueError, UnicodeError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as exc:
+    except (
+        StorageHold,
+        OSError,
+        ValueError,
+        UnicodeError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        OverflowError,
+        RecursionError,
+    ) as exc:
         raise GradebookError("Refresh archive is unavailable or invalid.") from exc

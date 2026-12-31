@@ -5,15 +5,16 @@ not an address; an explicitly requested legacy_path is a *missing-only* bridge.
 One verified object may be cited by several independent occurrences/receipts.
 No writes, installation, directory creation, cache materialization or network.
 """
+
 from __future__ import annotations
 
-from contextlib import contextmanager, ExitStack
 import hashlib
 import os
-from pathlib import Path
 import re
 import stat
 import zlib
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
 
 HEX = re.compile(r"[a-f0-9]{64}")
 # Both the encoded read and the recovered output are bounded. Larger originals
@@ -49,9 +50,13 @@ def _size(value, limit):
 def _parts(value, absolute):
     # Plain POSIX lexical paths only. Reject parse-time normalization, traversal,
     # alternate separators and all control characters, including NUL.
-    _require(type(value) is str and 0 < len(value) <= 4096
-             and value.startswith("/") == absolute
-             and "\\" not in value and all(ord(c) >= 32 and ord(c) != 127 for c in value))
+    _require(
+        type(value) is str
+        and 0 < len(value) <= 4096
+        and value.startswith("/") == absolute
+        and "\\" not in value
+        and all(ord(c) >= 32 and ord(c) != 127 for c in value)
+    )
     parts = (value[1:] if absolute else value).split("/")
     _require(all(p not in ("", ".", "..") for p in parts))
     return parts
@@ -70,9 +75,15 @@ def _sig(s):
 
 
 def _supported():
-    _require(all(hasattr(os, attr) for attr in ("O_NOFOLLOW", "O_DIRECTORY", "O_NONBLOCK", "O_CLOEXEC"))
-             and os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
-             and os.stat in os.supports_follow_symlinks)
+    _require(
+        all(
+            hasattr(os, attr)
+            for attr in ("O_NOFOLLOW", "O_DIRECTORY", "O_NONBLOCK", "O_CLOEXEC")
+        )
+        and os.open in os.supports_dir_fd
+        and os.stat in os.supports_dir_fd
+        and os.stat in os.supports_follow_symlinks
+    )
 
 
 @contextmanager
@@ -109,21 +120,36 @@ def _open_path(parts, directory=False, private_from=None, expected_root=None):
                     before = os.stat(name, dir_fd=parent, follow_symlinks=False)
                 except FileNotFoundError:
                     for p, n, s in edges:
-                        _require(_id(os.stat(n, dir_fd=p, follow_symlinks=False)) == _id(s))
+                        _require(
+                            _id(os.stat(n, dir_fd=p, follow_symlinks=False)) == _id(s)
+                        )
                     raise _Missing from None
-                _require(stat.S_ISDIR(before.st_mode) if mode_dir else
-                         stat.S_ISREG(before.st_mode) and before.st_nlink == 1)
+                _require(
+                    stat.S_ISDIR(before.st_mode)
+                    if mode_dir
+                    else stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+                )
                 if not mode_dir or private_from is not None and index >= private_from:
                     _require(_private(before))
                 # A missing edge after lstat is not a legitimate missing-primary
                 # signal; it is an unstable path and must hold.
                 try:
-                    fd = stack.enter_context(_owned_fd(name, flags | (os.O_DIRECTORY if mode_dir else 0), dir_fd=parent))
+                    fd = stack.enter_context(
+                        _owned_fd(
+                            name,
+                            flags | (os.O_DIRECTORY if mode_dir else 0),
+                            dir_fd=parent,
+                        )
+                    )
                 except FileNotFoundError:
                     raise StorageHold("Pinned evidence unavailable") from None
                 current_fd = fd
                 opened = os.fstat(fd)
-                _require((_id(opened) == _id(before)) if mode_dir else (_sig(opened) == _sig(before)))
+                _require(
+                    (_id(opened) == _id(before))
+                    if mode_dir
+                    else (_sig(opened) == _sig(before))
+                )
                 if expected_root is not None and index == private_from:
                     _require(_id(opened) == expected_root)
                 edges.append((parent, name, opened))
@@ -172,7 +198,9 @@ def _decode(fd, s, *, encoding, raw_length, raw_sha256, encoded_length, encoded_
         _require(len(result) + len(out) <= raw_length)
         result.extend(out)
         raw_digest.update(out)
-    _require(encoded_seen == encoded_length and encoded_digest.hexdigest() == encoded_sha256)
+    _require(
+        encoded_seen == encoded_length and encoded_digest.hexdigest() == encoded_sha256
+    )
     _require(decoder is None or decoder.eof)
     _require(len(result) == raw_length and raw_digest.hexdigest() == raw_sha256)
     _require(_sig(os.fstat(fd)) == _sig(s))
@@ -197,7 +225,9 @@ class PinnedStorage:
     def __init__(self, root: str | Path):
         self._parts = tuple(_parts(os.fspath(root), True))
         try:
-            with _open_path(self._parts, directory=True, private_from=len(self._parts) - 1) as (_, s):
+            with _open_path(
+                self._parts, directory=True, private_from=len(self._parts) - 1
+            ) as (_, s):
                 self._root_id = _id(s)
         except _Missing:
             raise StorageHold("Pinned evidence unavailable") from None
@@ -214,28 +244,53 @@ class PinnedStorage:
         required = {"relative", "encoding", "length"}
         if encoding == "gzip":
             required |= {"encoded_length", "encoded_sha256"}
-        _require(required <= set(locator) <= required | {"legacy_path", "provenance_path"})
+        _require(
+            required <= set(locator) <= required | {"legacy_path", "provenance_path"}
+        )
         rel = tuple(_parts(locator["relative"], False))
         raw_length = _size(locator["length"], max_bytes)
-        encoded_length = _size(locator["encoded_length"], max_encoded_bytes) if encoding == "gzip" else raw_length
+        encoded_length = (
+            _size(locator["encoded_length"], max_encoded_bytes)
+            if encoding == "gzip"
+            else raw_length
+        )
         encoded_sha = _pin(locator["encoded_sha256"]) if encoding == "gzip" else raw_sha
         if "provenance_path" in locator:
-            _parts(locator["provenance_path"], True)  # syntax only, no filesystem operations
+            _parts(
+                locator["provenance_path"], True
+            )  # syntax only, no filesystem operations
         legacy_absent = None
         if "legacy_path" in locator:
             absolute = tuple(_parts(locator["legacy_path"], True))
             _require(absolute != self._parts + rel)
             try:
                 with _open_path(absolute) as (fd, s):
-                    return _decode(fd, s, encoding="raw", raw_length=raw_length,
-                                   raw_sha256=raw_sha, encoded_length=raw_length, encoded_sha256=raw_sha)
+                    return _decode(
+                        fd,
+                        s,
+                        encoding="raw",
+                        raw_length=raw_length,
+                        raw_sha256=raw_sha,
+                        encoded_length=raw_length,
+                        encoded_sha256=raw_sha,
+                    )
             except _Missing:
                 legacy_absent = absolute
         try:
-            with _open_path(self._parts + rel, private_from=len(self._parts) - 1,
-                            expected_root=self._root_id) as (fd, s):
-                raw = _decode(fd, s, encoding=encoding, raw_length=raw_length,
-                              raw_sha256=raw_sha, encoded_length=encoded_length, encoded_sha256=encoded_sha)
+            with _open_path(
+                self._parts + rel,
+                private_from=len(self._parts) - 1,
+                expected_root=self._root_id,
+            ) as (fd, s):
+                raw = _decode(
+                    fd,
+                    s,
+                    encoding=encoding,
+                    raw_length=raw_length,
+                    raw_sha256=raw_sha,
+                    encoded_length=encoded_length,
+                    encoded_sha256=encoded_sha,
+                )
             if legacy_absent is not None:
                 # An original appearing while the alias was read is a race,
                 # not an unambiguous missing-only resolution.
