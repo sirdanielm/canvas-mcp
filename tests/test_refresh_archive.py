@@ -1,0 +1,98 @@
+import gzip,hashlib,json,os
+from pathlib import Path
+import pytest
+from canvas_mcp.gradebook.client import GradebookError
+from canvas_mcp.gradebook.model import digest
+from canvas_mcp.gradebook.store import Store
+from canvas_mcp.gradebook.refresh_archive import BINDING, MAX_ARTIFACT
+
+def sh(v):return hashlib.sha256(v).hexdigest()
+def encode(v):return (json.dumps(v,indent=2)+"\n").encode()
+def write(p,b):p.write_bytes(b);p.chmod(0o600)
+def setup(tmp_path):
+    root=tmp_path/'old';store=Store(root)
+    archive=tmp_path/'Receipts';archive.mkdir(mode=0o700);(archive/'objects').mkdir(mode=0o700)
+    value={'fictitious':True,'score':17};ident=digest(value)
+    raw=encode(value);compressed=gzip.compress(raw,mtime=0)
+    primary=root/f'refresh-{ident}.json';target=archive/'objects'/f'refresh-{ident}.json.gz'
+    write(primary,raw);write(target,compressed)
+    entry={'sha256':sh(raw),'length':len(raw),'encoded_sha256':sh(compressed),'encoded_length':len(compressed)}
+    index={'schema':1,'store_root':str(root),'entries':{ident:entry}}
+    cfg={'schema':1,'store_root':str(root),'archive_root':str(archive),'index_sha256':'','index_length':0}
+    def bind(index=index,b=None):
+        b=encode(index) if b is None else b
+        write(archive/'index.json',b);cfg.update(index_sha256=sh(b),index_length=len(b));write(root/BINDING,encode(cfg))
+    bind()
+    return store,value,ident,raw,primary,target,index,cfg,bind
+
+def test_present_missing_restart_and_explicit_save(tmp_path):
+    store,value,ident,raw,p,t,*_=setup(tmp_path)
+    assert store.load('refresh',ident)==value
+    p.unlink();assert store.load('refresh',ident)==value
+    assert Store(store.root).load('refresh',ident)==value
+    assert not p.exists()
+    assert Store(store.root).save('refresh',value)==(ident,p)
+    assert p.read_bytes()==raw
+
+def test_no_binding_normal_kind_and_unindexed(tmp_path):
+    store,value,ident,raw,p,t,*_=setup(tmp_path)
+    assert store.save('refresh',{'new':1})[1].is_file()
+    sid,s=store.save('receipt',{'new':2});assert store.load('receipt',sid)=={'new':2}
+    (store.root/BINDING).unlink();assert store.load('refresh',ident)==value
+
+@pytest.mark.parametrize('change',['raw_drift','same_value_other_bytes','primary_link','primary_directory','primary_mode','primary_hardlink','gzip_tamper','gzip_missing','gzip_link','index_tamper','binding_symlink','archive_symlink','object_symlink','index_duplicate','duplicate_pin','wrong_semantic','malformed_json','duplicate_json','wrong_store','oversize','gzip_concat','gzip_truncation','gzip_length','traversal'])
+def test_hold(tmp_path,change):
+    store,value,ident,raw,p,t,index,cfg,bind=setup(tmp_path)
+    p.unlink()
+    if change=='raw_drift':write(p,b'bad')
+    elif change=='same_value_other_bytes':write(p,json.dumps(value).encode())
+    elif change=='primary_link':p.symlink_to(t)
+    elif change=='primary_directory':p.mkdir(mode=0o700)
+    elif change=='primary_mode':write(p,raw);p.chmod(0o644)
+    elif change=='primary_hardlink':write(p,raw);os.link(p,p.with_suffix('.extra'))
+    elif change=='gzip_tamper':write(t,t.read_bytes()[:-1]+b'x')
+    elif change=='gzip_missing':t.unlink()
+    elif change=='gzip_link':t.rename(t.with_suffix('.copy'));t.symlink_to(t.with_suffix('.copy'))
+    elif change=='index_tamper':write(t.parent.parent/'index.json',b'bad')
+    elif change=='binding_symlink':
+        b=store.root/BINDING;b.rename(b.with_suffix('.other'));b.symlink_to(b.with_suffix('.other'))
+    elif change=='archive_symlink':
+        a=t.parent.parent;a.rename(a.with_name('relocated'));a.symlink_to(a.with_name('relocated'))
+    elif change=='object_symlink':
+        a=t.parent;a.rename(a.with_name('relocated'));a.symlink_to(a.with_name('relocated'))
+    elif change=='index_duplicate':
+        b=encode(index).decode();begin=b.index('"entries": {')+len('"entries": {')
+        bind(b=(b[:begin]+'"'+ident+'":{},'+b[begin:]).encode())
+    elif change=='duplicate_pin':index['entries']['a'*64]=index['entries'][ident];bind()
+    elif change in ('wrong_semantic','malformed_json','duplicate_json'):
+        x=encode({'fictitious':False}) if change=='wrong_semantic' else b'{broken' if change=='malformed_json' else b'{"fictitious":true,"fictitious":false}';g=gzip.compress(x,mtime=0);write(t,g);index['entries'][ident]={'sha256':sh(x),'length':len(x),'encoded_sha256':sh(g),'encoded_length':len(g)};bind()
+    elif change=='wrong_store':index['store_root']='/elsewhere';bind()
+    elif change=='oversize':index['entries'][ident]['length']=MAX_ARTIFACT+1;bind()
+    elif change in ('gzip_concat','gzip_truncation','gzip_length'):
+        g=t.read_bytes();g=g+gzip.compress(b'junk') if change=='gzip_concat' else g[:-3] if change=='gzip_truncation' else g
+        write(t,g);e=index['entries'][ident];e.update(encoded_sha256=sh(g),encoded_length=len(g));e['length']+=change=='gzip_length';bind()
+    elif change=='traversal':cfg['archive_root']+='/../Receipts';write(store.root/BINDING,encode(cfg))
+    with pytest.raises(GradebookError):store.load('refresh',ident)
+    with pytest.raises(GradebookError):store.save('refresh',value)
+
+class TestReadOnlyStore:
+    def test_read_only_store_neither_creates_nor_chmods(self, tmp_path):
+        import stat
+        from canvas_mcp.gradebook.client import GradebookError
+        absent = tmp_path / "absent"
+        with pytest.raises(FileNotFoundError):
+            Store(absent, initialize=False)
+        assert not absent.exists()
+        root = tmp_path / "private"
+        root.mkdir(mode=0o755)
+        root.chmod(0o755)  # exercise permissive preimage independent of process umask
+        with pytest.raises(GradebookError):
+            Store(root, initialize=False)
+        assert stat.S_IMODE(root.stat().st_mode) == 0o755
+        root.chmod(0o700)
+        store = Store(root, initialize=False)
+        assert store.root == root and list(root.iterdir()) == []
+        alias = tmp_path / "alias"
+        alias.symlink_to(root, target_is_directory=True)
+        with pytest.raises(GradebookError):
+            Store(alias, initialize=False)
