@@ -13,11 +13,16 @@ explicit native save repeats an archived ID, the exact original bytes may be
 rematerialized so the existing path-return contract is preserved; merely
 reading never creates files.
 
-The tiny read-only compatibility dependency _gal_pinned_storage.py is a
-byte-for-byte vendored copy of the tested GAL pinned_storage.py, SHA256
-108a5780a331b46470481da9a05c4b739a305683340928a608cdc2182825b1bf. No second compression algorithm, runtime path import, or new
-external package. Treat upgrades as a paired, independently tested repin of
-the shared contract.
+The small read-only compatibility dependency _gal_pinned_storage.py was
+originally vendored from GAL pinned_storage.py (SHA256
+108a5780a331b46470481da9a05c4b739a305683340928a608cdc2182825b1bf).
+The source here is the updated shared descriptor-ownership candidate, SHA256
+40ad667965bef066db79cf6fb0721f9ee81c981580bcd9795f4a030687e83455.
+The paired GAL source update must be independently tested before release;
+this does not assert that an installed GAL runtime has been updated.
+There is no second compression algorithm, runtime path import, or new external
+package. Treat upgrades as a paired, independently tested repin of the shared
+contract.
 
 The desktop status reader and native Store use the same adapter; current
 native worker, service and GET receipt authority remain unchanged. Conversion
