@@ -334,3 +334,15 @@ def test_unsupported_archive_descriptor_capability_holds(tmp_path, monkeypatch):
     monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
     with pytest.raises(storage.StorageHold):
         storage.PinnedStorage(tmp_path.resolve())
+
+
+@private_archive
+def test_descriptor_chain_is_bounded_before_open(monkeypatch):
+    def forbidden_open(*args, **kwargs):
+        pytest.fail("excessive path should hold before any descriptor is acquired")
+
+    monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {forbidden_open})
+    monkeypatch.setattr(os, "open", forbidden_open)
+    with pytest.raises(storage.StorageHold):
+        with storage._open_path(("component",) * 129):
+            pytest.fail("excessive path was admitted")

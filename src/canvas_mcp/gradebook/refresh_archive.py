@@ -11,7 +11,7 @@ import json
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ._gal_pinned_storage import (
     PinnedStorage,
@@ -45,7 +45,7 @@ def _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def _json(b: bytes) -> dict[str, Any]:
     obj = json.loads(b.decode("utf-8"), object_pairs_hook=_pairs)
     _check(type(obj) is dict)
-    return obj
+    return cast(dict[str, Any], obj)
 
 
 def _hex(v: Any) -> bool:
@@ -112,7 +112,7 @@ def _index(storage: PinnedStorage, cfg: dict[str, Any], root: Path) -> dict[str,
         )
         seen_raw.add(p["sha256"])
         seen_gzip.add(p["encoded_sha256"])
-    return index["entries"]
+    return cast(dict[str, Any], index["entries"])
 
 
 def decode_archive(raw: bytes, ident: str) -> dict[str, Any]:

@@ -13,8 +13,10 @@ import os
 import re
 import stat
 import zlib
-from contextlib import ExitStack, contextmanager
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, cast
 
 HEX = re.compile(r"[a-f0-9]{64}")
 # Both the encoded read and the recovered output are bounded. Larger originals
@@ -22,6 +24,9 @@ HEX = re.compile(r"[a-f0-9]{64}")
 # in-memory receipt/aggregate reader.
 MAX_BYTES = 128 * 1024 * 1024
 CHUNK = 64 * 1024
+Identity = tuple[int, int, int, int]
+Signature = tuple[int, int, int, int, int, int, int, int]
+Edge = tuple[int, str, os.stat_result]
 
 
 class StorageHold(ValueError):
@@ -32,22 +37,22 @@ class _Missing(Exception):
     """A strictly checked component is absent (not a dangling symlink)."""
 
 
-def _require(ok):
+def _require(ok: object) -> None:
     if not ok:
         raise StorageHold("Pinned evidence unavailable")
 
 
-def _pin(value):
+def _pin(value: object) -> str:
     _require(type(value) is str and HEX.fullmatch(value) is not None)
-    return value
+    return cast(str, value)
 
 
-def _size(value, limit):
+def _size(value: object, limit: int) -> int:
     _require(type(value) is int and 0 <= value <= limit)
-    return value
+    return cast(int, value)
 
 
-def _parts(value, absolute):
+def _parts(value: object, absolute: bool) -> list[str]:
     # Plain POSIX lexical paths only. Reject parse-time normalization, traversal,
     # alternate separators and all control characters, including NUL.
     _require(
@@ -57,24 +62,25 @@ def _parts(value, absolute):
         and "\\" not in value
         and all(ord(c) >= 32 and ord(c) != 127 for c in value)
     )
-    parts = (value[1:] if absolute else value).split("/")
+    path = cast(str, value)
+    parts = (path[1:] if absolute else path).split("/")
     _require(all(p not in ("", ".", "..") for p in parts))
     return parts
 
 
-def _private(s):
+def _private(s: os.stat_result) -> bool:
     return s.st_uid == os.getuid() and not s.st_mode & 0o077
 
 
-def _id(s):
+def _id(s: os.stat_result) -> Identity:
     return s.st_dev, s.st_ino, s.st_mode, s.st_uid
 
 
-def _sig(s):
+def _sig(s: os.stat_result) -> Signature:
     return (*_id(s), s.st_nlink, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
 
 
-def _supported():
+def _supported() -> None:
     _require(
         all(
             hasattr(os, attr)
@@ -87,7 +93,7 @@ def _supported():
 
 
 @contextmanager
-def _owned_fd(path, flags, *, dir_fd=None):
+def _owned_fd(path: str, flags: int, *, dir_fd: int | None = None) -> Iterator[int]:
     """One handle, one owner, and a guaranteed close on every exit path."""
     fd = os.open(path, flags, dir_fd=dir_fd)
     try:
@@ -97,7 +103,71 @@ def _owned_fd(path, flags, *, dir_fd=None):
 
 
 @contextmanager
-def _open_path(parts, directory=False, private_from=None, expected_root=None):
+def _walk_open(
+    parts: Sequence[str],
+    index: int,
+    parent: int,
+    flags: int,
+    directory: bool,
+    private_from: int | None,
+    expected_root: Identity | None,
+    edges: list[Edge],
+) -> Iterator[int]:
+    """Lexically own each directory and file handle until the leaf read exits."""
+    if index == len(parts):
+        yield parent
+        return
+    name = parts[index]
+    mode_dir = directory or index < len(parts) - 1
+    try:
+        before = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        for p, n, s in edges:
+            _require(_id(os.stat(n, dir_fd=p, follow_symlinks=False)) == _id(s))
+        raise _Missing from None
+    _require(
+        stat.S_ISDIR(before.st_mode)
+        if mode_dir
+        else stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+    )
+    if not mode_dir or private_from is not None and index >= private_from:
+        _require(_private(before))
+    # A missing edge after lstat means an unstable path, not legitimate absence.
+    try:
+        with _owned_fd(
+            name, flags | (os.O_DIRECTORY if mode_dir else 0), dir_fd=parent
+        ) as fd:
+            opened = os.fstat(fd)
+            _require(
+                (_id(opened) == _id(before))
+                if mode_dir
+                else (_sig(opened) == _sig(before))
+            )
+            if expected_root is not None and index == private_from:
+                _require(_id(opened) == expected_root)
+            edges.append((parent, name, opened))
+            with _walk_open(
+                parts,
+                index + 1,
+                fd,
+                flags,
+                directory,
+                private_from,
+                expected_root,
+                edges,
+            ) as leaf:
+                yield leaf
+    except FileNotFoundError:
+        raise StorageHold("Pinned evidence unavailable") from None
+
+
+@contextmanager
+def _open_path(
+    parts: Sequence[str],
+    directory: bool = False,
+    private_from: int | None = None,
+    expected_root: Identity | None = None,
+) -> Iterator[tuple[int, os.stat_result]]:
     """Walk once via no-follow directory handles; validate links before/after.
 
     Root / is the only absolute anchor. No-follow on every component,
@@ -106,69 +176,41 @@ def _open_path(parts, directory=False, private_from=None, expected_root=None):
     *any* unsafe existing component fails closed instead of enabling fallback.
     """
     _supported()
-    edges = []
+    # A bounded ownership chain also prevents recursion exhaustion and absurd
+    # descriptor fan-out on hostile paths. Normal evidence paths are shallow.
+    _require(len(parts) <= 128)
+    edges: list[Edge] = []
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     try:
-        # ExitStack holds every ancestor open and unwinds all handles even if
-        # opening/checking a descendant (or closing another handle) fails.
-        with ExitStack() as stack:
-            current_fd = stack.enter_context(_owned_fd("/", flags | os.O_DIRECTORY))
-            for index, name in enumerate(parts):
-                parent = current_fd
-                mode_dir = directory or index < len(parts) - 1
-                try:
-                    before = os.stat(name, dir_fd=parent, follow_symlinks=False)
-                except FileNotFoundError:
-                    for p, n, s in edges:
-                        _require(
-                            _id(os.stat(n, dir_fd=p, follow_symlinks=False)) == _id(s)
-                        )
-                    raise _Missing from None
-                _require(
-                    stat.S_ISDIR(before.st_mode)
-                    if mode_dir
-                    else stat.S_ISREG(before.st_mode) and before.st_nlink == 1
-                )
-                if not mode_dir or private_from is not None and index >= private_from:
-                    _require(_private(before))
-                # A missing edge after lstat is not a legitimate missing-primary
-                # signal; it is an unstable path and must hold.
-                try:
-                    fd = stack.enter_context(
-                        _owned_fd(
-                            name,
-                            flags | (os.O_DIRECTORY if mode_dir else 0),
-                            dir_fd=parent,
-                        )
-                    )
-                except FileNotFoundError:
-                    raise StorageHold("Pinned evidence unavailable") from None
-                current_fd = fd
-                opened = os.fstat(fd)
-                _require(
-                    (_id(opened) == _id(before))
-                    if mode_dir
-                    else (_sig(opened) == _sig(before))
-                )
-                if expected_root is not None and index == private_from:
-                    _require(_id(opened) == expected_root)
-                edges.append((parent, name, opened))
-            yield current_fd, os.fstat(current_fd)
-            # Ensure read did not silently follow a removed/replaced/changed
-            # path (including ancestors); names remain linked to the opened object.
-            for i, (p, n, old) in enumerate(edges):
-                current = os.stat(n, dir_fd=p, follow_symlinks=False)
-                if i == len(edges) - 1 and not directory:
-                    _require(_sig(current) == _sig(old) == _sig(os.fstat(current_fd)))
-                else:
-                    _require(_id(current) == _id(old))
+        with _owned_fd("/", flags | os.O_DIRECTORY) as root:
+            with _walk_open(
+                parts, 0, root, flags, directory, private_from, expected_root, edges
+            ) as fd:
+                yield fd, os.fstat(fd)
+                # Ensure read did not silently follow a removed/replaced/changed
+                # path (including ancestors); names remain linked to the opened object.
+                for i, (p, n, old) in enumerate(edges):
+                    current = os.stat(n, dir_fd=p, follow_symlinks=False)
+                    if i == len(edges) - 1 and not directory:
+                        _require(_sig(current) == _sig(old) == _sig(os.fstat(fd)))
+                    else:
+                        _require(_id(current) == _id(old))
     except OSError:
         # No path details in our held error; never treat generic filesystem
         # failures as absence.
         raise StorageHold("Pinned evidence unavailable") from None
 
 
-def _decode(fd, s, *, encoding, raw_length, raw_sha256, encoded_length, encoded_sha256):
+def _decode(
+    fd: int,
+    s: os.stat_result,
+    *,
+    encoding: str,
+    raw_length: int,
+    raw_sha256: str,
+    encoded_length: int,
+    encoded_sha256: str,
+) -> bytes:
     _require(s.st_size == encoded_length)
     encoded_digest = hashlib.sha256()
     raw_digest = hashlib.sha256()
@@ -222,7 +264,7 @@ class PinnedStorage:
     corrupt/unsafe/present primary. Select just one approved relative alias.
     """
 
-    def __init__(self, root: str | Path):
+    def __init__(self, root: str | Path) -> None:
         self._parts = tuple(_parts(os.fspath(root), True))
         try:
             with _open_path(
@@ -232,14 +274,21 @@ class PinnedStorage:
         except _Missing:
             raise StorageHold("Pinned evidence unavailable") from None
 
-    def read(self, locator, sha256, max_bytes, *, max_encoded_bytes=None):
+    def read(
+        self,
+        locator: dict[str, Any],
+        sha256: str,
+        max_bytes: int,
+        *,
+        max_encoded_bytes: int | None = None,
+    ) -> bytes:
         _require(type(locator) is dict)
         _require(type(max_bytes) is int and 0 <= max_bytes <= MAX_BYTES)
         if max_encoded_bytes is None:
             max_encoded_bytes = min(MAX_BYTES, max_bytes + CHUNK)
         _require(type(max_encoded_bytes) is int and 0 <= max_encoded_bytes <= MAX_BYTES)
         raw_sha = _pin(sha256)
-        encoding = locator.get("encoding")
+        encoding = cast(str, locator.get("encoding"))
         _require(type(encoding) is str and encoding in ("raw", "gzip"))
         required = {"relative", "encoding", "length"}
         if encoding == "gzip":
