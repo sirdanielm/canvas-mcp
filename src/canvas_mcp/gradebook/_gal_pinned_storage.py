@@ -7,7 +7,7 @@ No writes, installation, directory creation, cache materialization or network.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import hashlib
 import os
 from pathlib import Path
@@ -76,6 +76,16 @@ def _supported():
 
 
 @contextmanager
+def _owned_fd(path, flags, *, dir_fd=None):
+    """One handle, one owner, and a guaranteed close on every exit path."""
+    fd = os.open(path, flags, dir_fd=dir_fd)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
 def _open_path(parts, directory=False, private_from=None, expected_root=None):
     """Walk once via no-follow directory handles; validate links before/after.
 
@@ -85,52 +95,51 @@ def _open_path(parts, directory=False, private_from=None, expected_root=None):
     *any* unsafe existing component fails closed instead of enabling fallback.
     """
     _supported()
-    fds = []
     edges = []
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     try:
-        fds.append(os.open("/", flags | os.O_DIRECTORY))
-        for index, name in enumerate(parts):
-            parent = fds[-1]
-            mode_dir = directory or index < len(parts) - 1
-            try:
-                before = os.stat(name, dir_fd=parent, follow_symlinks=False)
-            except FileNotFoundError:
-                for p, n, s in edges:
-                    _require(_id(os.stat(n, dir_fd=p, follow_symlinks=False)) == _id(s))
-                raise _Missing from None
-            _require(stat.S_ISDIR(before.st_mode) if mode_dir else
-                     stat.S_ISREG(before.st_mode) and before.st_nlink == 1)
-            if not mode_dir or private_from is not None and index >= private_from:
-                _require(_private(before))
-            # A missing edge after lstat is not a legitimate missing-primary
-            # signal; it is an unstable path and must hold.
-            try:
-                fd = os.open(name, flags | (os.O_DIRECTORY if mode_dir else 0), dir_fd=parent)
-            except FileNotFoundError:
-                raise StorageHold("Pinned evidence unavailable") from None
-            fds.append(fd)
-            opened = os.fstat(fd)
-            _require((_id(opened) == _id(before)) if mode_dir else (_sig(opened) == _sig(before)))
-            if expected_root is not None and index == private_from:
-                _require(_id(opened) == expected_root)
-            edges.append((parent, name, opened))
-        yield fds[-1], os.fstat(fds[-1])
-        # Ensure read did not silently follow a removed/replaced/changed
-        # path (including ancestors); names remain linked to the opened object.
-        for i, (p, n, old) in enumerate(edges):
-            current = os.stat(n, dir_fd=p, follow_symlinks=False)
-            if i == len(edges) - 1 and not directory:
-                _require(_sig(current) == _sig(old) == _sig(os.fstat(fds[-1])))
-            else:
-                _require(_id(current) == _id(old))
+        # ExitStack holds every ancestor open and unwinds all handles even if
+        # opening/checking a descendant (or closing another handle) fails.
+        with ExitStack() as stack:
+            current_fd = stack.enter_context(_owned_fd("/", flags | os.O_DIRECTORY))
+            for index, name in enumerate(parts):
+                parent = current_fd
+                mode_dir = directory or index < len(parts) - 1
+                try:
+                    before = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    for p, n, s in edges:
+                        _require(_id(os.stat(n, dir_fd=p, follow_symlinks=False)) == _id(s))
+                    raise _Missing from None
+                _require(stat.S_ISDIR(before.st_mode) if mode_dir else
+                         stat.S_ISREG(before.st_mode) and before.st_nlink == 1)
+                if not mode_dir or private_from is not None and index >= private_from:
+                    _require(_private(before))
+                # A missing edge after lstat is not a legitimate missing-primary
+                # signal; it is an unstable path and must hold.
+                try:
+                    fd = stack.enter_context(_owned_fd(name, flags | (os.O_DIRECTORY if mode_dir else 0), dir_fd=parent))
+                except FileNotFoundError:
+                    raise StorageHold("Pinned evidence unavailable") from None
+                current_fd = fd
+                opened = os.fstat(fd)
+                _require((_id(opened) == _id(before)) if mode_dir else (_sig(opened) == _sig(before)))
+                if expected_root is not None and index == private_from:
+                    _require(_id(opened) == expected_root)
+                edges.append((parent, name, opened))
+            yield current_fd, os.fstat(current_fd)
+            # Ensure read did not silently follow a removed/replaced/changed
+            # path (including ancestors); names remain linked to the opened object.
+            for i, (p, n, old) in enumerate(edges):
+                current = os.stat(n, dir_fd=p, follow_symlinks=False)
+                if i == len(edges) - 1 and not directory:
+                    _require(_sig(current) == _sig(old) == _sig(os.fstat(current_fd)))
+                else:
+                    _require(_id(current) == _id(old))
     except OSError:
         # No path details in our held error; never treat generic filesystem
         # failures as absence.
         raise StorageHold("Pinned evidence unavailable") from None
-    finally:
-        for fd in reversed(fds):
-            os.close(fd)
 
 
 def _decode(fd, s, *, encoding, raw_length, raw_sha256, encoded_length, encoded_sha256):

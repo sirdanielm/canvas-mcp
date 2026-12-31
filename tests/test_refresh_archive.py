@@ -96,3 +96,75 @@ class TestReadOnlyStore:
         alias.symlink_to(root, target_is_directory=True)
         with pytest.raises(GradebookError):
             Store(alias, initialize=False)
+
+
+@pytest.mark.parametrize("failure", [
+    "success", "missing", "open_after_stat", "fstat", "consumer", "post_read", "close",
+])
+def test_path_handles_are_released_on_every_exit(tmp_path, monkeypatch, failure):
+    """Exercise the actual descriptor walk, including faults after acquisition."""
+    import errno
+    from canvas_mcp.gradebook import _gal_pinned_storage as storage
+
+    root = tmp_path.resolve() / "private"
+    root.mkdir(mode=0o700)
+    leaf = root / "leaf"
+    write(leaf, b"data")
+    parts = storage._parts(str(leaf), True)
+    real_open, real_close, real_fstat = os.open, os.close, os.fstat
+    opened = []
+    closed = []
+
+    def tracked_open(path, flags, **kwargs):
+        if failure == "open_after_stat" and path == "leaf":
+            raise FileNotFoundError(errno.ENOENT, "injected race")
+        fd = real_open(path, flags, **kwargs)
+        opened.append(fd)
+        return fd
+
+    def tracked_close(fd):
+        closed.append(fd)
+        real_close(fd)
+        if failure == "close" and len(closed) == 1:
+            raise OSError(errno.EIO, "injected close failure after release")
+
+    def tracked_fstat(fd):
+        if failure == "fstat" and fd == opened[-1] and len(opened) >= 2:
+            raise OSError(errno.EIO, "injected validation failure after acquisition")
+        return real_fstat(fd)
+
+    # Preserve the platform support predicate when replacing open for the test.
+    monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {tracked_open})
+    monkeypatch.setattr(os, "open", tracked_open)
+    monkeypatch.setattr(os, "close", tracked_close)
+    monkeypatch.setattr(os, "fstat", tracked_fstat)
+
+    def walk():
+        with storage._open_path(parts) as (fd, _):
+            assert os.read(fd, 4) == b"data"
+            if failure == "consumer":
+                raise RuntimeError("injected consumer failure")
+            if failure == "post_read":
+                leaf.unlink()
+
+    if failure == "missing":
+        leaf.unlink()
+        expected = storage._Missing
+    elif failure == "consumer":
+        expected = RuntimeError
+    elif failure == "success":
+        expected = None
+    else:
+        expected = storage.StorageHold
+
+    if expected is None:
+        walk()
+    else:
+        with pytest.raises(expected):
+            walk()
+
+    assert opened and closed == list(reversed(opened))
+    for fd in opened:
+        with pytest.raises(OSError) as exc:
+            real_fstat(fd)
+        assert exc.value.errno == errno.EBADF
