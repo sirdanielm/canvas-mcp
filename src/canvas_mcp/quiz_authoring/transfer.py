@@ -399,6 +399,37 @@ def binding(p: Profile, unit: Row, part: str, body: bytes) -> Row:
     }
 
 
+def check_verified(p: Profile, folder: Path, mid: str, result: Row) -> None:
+    """Compare a fresh read with an existing, immutable receipt, including pre-upgrade saves."""
+    original = load(folder / "verified.json")
+    require(
+        original["scope"] == p.scope_digest() and original["migration"] == mid,
+        "WRONG_VERIFICATION_SCOPE",
+    )
+    reason = "CHANGED_AFTER_VERIFICATION"
+    require(result["status"] == "VERIFIED", reason)
+    prior = original["result"]
+    supplement = folder / "verified-live.json"
+    if "answer_visibility" in result and "answer_visibility" not in prior:
+        # Only a live review can supply these flags. All earlier fields must still match.
+        legacy = {k: v for k, v in result.items() if k != "answer_visibility"}
+        require(encoded(prior) == encoded(legacy), reason)
+        evidence = {
+            "prior_sha256": sha(encoded(original)),
+            "scope": p.scope_digest(),
+            "migration": mid,
+            "result": result,
+        }
+        if not supplement.exists():
+            save(supplement, {"at": now(), **evidence})
+        recorded = load(supplement)
+        require(
+            all(encoded(recorded[k]) == encoded(v) for k, v in evidence.items()), reason
+        )
+    else:
+        require(not supplement.exists() and encoded(prior) == encoded(result), reason)
+
+
 async def transition(
     p: Profile, run: Run, unit: Row, part: str, snap: Row, request_digest: str | None
 ) -> Row:
@@ -542,7 +573,7 @@ async def transition(
     if result["status"] == "VERIFIED":
         await api.check_binding(p)
         if final.exists():
-            require(load(final)["result"] == result, "CHANGED_AFTER_VERIFICATION")
+            check_verified(p, folder, mid, result)
         else:
             save(
                 final,

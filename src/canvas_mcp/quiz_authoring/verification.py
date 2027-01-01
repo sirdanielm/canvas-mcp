@@ -247,6 +247,13 @@ async def review(p: Profile, unit: Row, r: Row, before: Row) -> Row:
             "assignment_published": False,
         }
     groups = verify_draws(unit, items)
+    view = settings.get("result_view_settings", {})
+    require(
+        isinstance(view, dict)
+        and view.get("result_view_restricted") is True
+        and view.get("display_item_correct_answer") is False,
+        "REVIEW_ANSWER_VISIBILITY",
+    )
     require(
         options["shuffle_questions"] is True
         and options["shuffle_answers"] is True
@@ -273,6 +280,10 @@ async def review(p: Profile, unit: Row, r: Row, before: Row) -> Row:
         "submission_types": after["submission_types"],
         "groups": groups,
         "settings": options,
+        "answer_visibility": {
+            k: view[k]
+            for k in ("result_view_restricted", "display_item_correct_answer")
+        },
     }
 
 

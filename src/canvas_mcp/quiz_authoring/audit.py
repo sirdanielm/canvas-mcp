@@ -23,12 +23,10 @@ async def scope(p: Profile) -> Row:
         root = transfer.current_path(p, n, "review")
         if (root / "replacement/intent.json").exists():
             root = root / "replacement"
-        stored = load(root / "verified.json")
+        require((root / "verified.json").is_file(), "UNVERIFIED_DRAFT")
+        mid = numeric(load(root / "created.json")["migration"])
         intent = load(root / "intent.json")
-        require(
-            stored["scope"] == intent["scope"] == p.scope_digest(),
-            "WRONG_VERIFICATION_SCOPE",
-        )
+        require(intent["scope"] == p.scope_digest(), "WRONG_VERIFICATION_SCOPE")
         require(
             intent["part"] == "review"
             and intent["unit"] == n
@@ -36,10 +34,7 @@ async def scope(p: Profile) -> Row:
             "WRONG_CHECKPOINT",
         )
         actual = await verification.review(p, d, snap["resources"], intent["before"])
-        require(
-            actual["status"] == "VERIFIED" and actual == stored["result"],
-            "CHANGED_AFTER_VERIFICATION",
-        )
+        transfer.check_verified(p, root, mid, actual)
         ids.append(numeric(actual["assignment_id"]))
         seen.update(numeric(b["bank_id"]) for b in actual["groups"])
     require(

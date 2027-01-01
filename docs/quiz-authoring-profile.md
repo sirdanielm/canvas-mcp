@@ -38,7 +38,9 @@ Use the [existing local setup](sdm-canvas-authoring-workflow.md#local-setup-and-
 and its OS keychain. In a dedicated checkout, install the frozen environment
 with `uv sync --frozen --no-dev --extra local-keychain`. The launcher checks
 the configured origin against the local installation's approved Canvas origin.
-The stdio process runs from that checkout.
+The stdio process runs from that checkout. Use a separate connection name
+such as `quiz-authoring`. Installations with managed Canvas connections may
+reserve the `canvas-` prefix for their existing profiles.
 
 ```sh
 .venv/bin/python -I scripts/quiz_authoring.py --profile "$PRIVATE_PROFILE"
@@ -92,9 +94,17 @@ never import a quiz. The general server's catalog stays unchanged.
    the reviewed source. A verified quiz requires one linked assignment, two
    distinct active banks, exact bank sizes and sample counts, 30 points,
    shuffling, a scientific calculator, unlimited attempts with highest score,
-   plus separate visibility checks before and after reading the quiz. Repeated
-   reads compare against the original verified receipt. No student attempt
-   or grade is created.
+   and an unpublished assignment before and after reading the quiz. The live
+   [New Quiz result settings](https://developerdocs.instructure.com/services/canvas/resources/new_quizzes#resultviewsettings)
+   must explicitly restrict results and disable display of correct answers.
+   Missing or inconsistent flags hold the check even if an earlier export
+   passed. No student attempt or grade is created.
+
+Repeated reads compare against the original verified receipt. For an older
+receipt without answer-visibility evidence, all original fields must still
+match. A successful live check then saves `verified-live.json` alongside
+`verified.json` with the two flags and a digest of the original record.
+Later checks compare both records. The original remains unchanged.
 
 A file-only preview can occur if an older compiler omitted the format marker.
 For this exact case a corrected compiler may offer a single

@@ -521,7 +521,24 @@ def test_real_group_contract(draws, draft, issue):
 
 
 @pytest.mark.parametrize(
-    "invalid", [None, "before", "after", "quiz", "post", "options", "time", "blank"]
+    "invalid",
+    [
+        None,
+        "before",
+        "after",
+        "quiz",
+        "post",
+        "options",
+        "time",
+        "blank",
+        "unrestricted",
+        "shown",
+        "absent",
+        "missing_answer",
+        "null_view",
+        "malformed",
+        "numeric",
+    ],
 )
 async def test_readback_checks_both_visibility_flags(
     profile, draft, draws, empty, monkeypatch, invalid
@@ -543,6 +560,10 @@ async def test_readback_checks_both_visibility_flags(
         "published": False,
         "points_possible": 30,
         "quiz_settings": {
+            "result_view_settings": {
+                "result_view_restricted": True,
+                "display_item_correct_answer": False,
+            },
             "shuffle_answers": True,
             "shuffle_questions": True,
             "calculator_type": "scientific",
@@ -561,6 +582,21 @@ async def test_readback_checks_both_visibility_flags(
         a["lock_at"] = "2030"
     if invalid == "options":
         q["quiz_settings"]["shuffle_answers"] = False
+    view = q["quiz_settings"]["result_view_settings"]
+    if invalid == "unrestricted":
+        view["result_view_restricted"] = False
+    if invalid == "shown":
+        view["display_item_correct_answer"] = True
+    if invalid == "absent":
+        del q["quiz_settings"]["result_view_settings"]
+    if invalid == "missing_answer":
+        del view["display_item_correct_answer"]
+    if invalid == "null_view":
+        q["quiz_settings"]["result_view_settings"] = None
+    if invalid == "malformed":
+        view["result_view_restricted"] = "true"
+    if invalid == "numeric":
+        view["display_item_correct_answer"] = 0
     if invalid == "blank":
         draws.clear()
     get = AsyncMock(side_effect=[a, q, b])
@@ -574,11 +610,15 @@ async def test_readback_checks_both_visibility_flags(
         result = await verification.review(profile, draft, r, before)
         assert result["status"] == ("HELD" if invalid else "VERIFIED")
         assert not result["assignment_published"] and not result["published"]
+        if invalid is None:
+            assert result["answer_visibility"] == view
         assert get.await_count == 3
         many.assert_awaited_once_with("/courses/71/quizzes/82/items", api_root="quiz")
     else:
-        with pytest.raises(Hold):
+        with pytest.raises(Hold) as caught:
             await verification.review(profile, draft, r, before)
+        if invalid not in ("before", "after", "quiz", "post", "options", "time"):
+            assert caught.value.code == "REVIEW_ANSWER_VISIBILITY"
 
 
 @pytest.mark.parametrize("unknown", [False, True])
@@ -607,6 +647,10 @@ async def test_export_is_selective_once_only(profile, empty, monkeypatch, unknow
     review = {
         "status": "VERIFIED",
         "assignment_id": "121",
+        "answer_visibility": {
+            "result_view_restricted": True,
+            "display_item_correct_answer": False,
+        },
         "groups": [{"bank_id": "5"}, {"bank_id": "6"}],
     }
     monkeypatch.setattr(verification, "review", AsyncMock(return_value=review))
@@ -622,7 +666,11 @@ async def test_export_is_selective_once_only(profile, empty, monkeypatch, unknow
             "part": "review",
         },
     )
-    save(folder / "verified.json", {"scope": profile.scope_digest(), "result": review})
+    save(folder / "created.json", {"migration": "17"})
+    save(
+        folder / "verified.json",
+        {"scope": profile.scope_digest(), "migration": "17", "result": review},
+    )
     submit = AsyncMock(
         return_value={
             "id": "201",
@@ -657,6 +705,15 @@ async def test_export_is_selective_once_only(profile, empty, monkeypatch, unknow
             "skip_notifications": "true",
         },
     )
+    monkeypatch.setattr(
+        verification, "review", AsyncMock(side_effect=Hold("REVIEW_ANSWER_VISIBILITY"))
+    )
+    assert (await audit.execute(profile, "71")) == {
+        "status": "HELD",
+        "reason": "REVIEW_ANSWER_VISIBILITY",
+    }
+    assert submit.await_count == 1
+    monkeypatch.setattr(verification, "review", AsyncMock(return_value=review))
     review["groups"][0]["bank_id"] = "20"
     assert (await audit.execute(profile, "71"))[
         "reason"
@@ -902,3 +959,52 @@ async def test_duplicate_or_busy_course_held(item, profile, empty, monkeypatch):
 )
 def test_storage_is_restricted(url):
     assert not transfer.storage(url)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_live_visibility_receipts_are_append_only(profile, legacy):
+    from canvas_mcp.course_history.journal import save
+
+    folder = profile.root / "unit-1-review"
+    view = {"result_view_restricted": True, "display_item_correct_answer": False}
+    original = {"status": "VERIFIED", "quiz_id": "123", "points": 30}
+    updated = {**original, "answer_visibility": view}
+    receipt = folder / "verified.json"
+    extra = folder / "verified-live.json"
+    save(
+        receipt,
+        {
+            "at": "2027-01-01T00:00:00+00:00",
+            "scope": profile.scope_digest(),
+            "migration": "23",
+            "result": original if legacy else updated,
+        },
+    )
+    body = receipt.read_bytes()
+    with pytest.raises(Hold, match="WRONG_VERIFICATION_SCOPE"):
+        transfer.check_verified(profile, folder, "22", updated)
+    with pytest.raises(Hold, match="CHANGED_AFTER_VERIFICATION"):
+        transfer.check_verified(profile, folder, "23", {**updated, "points": 31})
+    with pytest.raises(Hold, match="CHANGED_AFTER_VERIFICATION"):
+        transfer.check_verified(profile, folder, "23", {**updated, "status": "HELD"})
+    assert not extra.exists()
+    transfer.check_verified(profile, folder, "23", updated)
+    assert extra.exists() is legacy
+    if legacy:
+        assert load(extra)["prior_sha256"] == sha(body)
+    bound = extra if legacy else receipt
+    assert load(bound)["result"] == updated
+    saved = bound.read_bytes()
+    transfer.check_verified(profile, folder, "23", updated)
+    with pytest.raises(Hold, match="CHANGED_AFTER_VERIFICATION"):
+        transfer.check_verified(
+            profile,
+            folder,
+            "23",
+            {
+                **updated,
+                "answer_visibility": {**view, "display_item_correct_answer": 0},
+            },
+        )
+    assert bound.read_bytes() == saved
+    assert receipt.read_bytes() == body
