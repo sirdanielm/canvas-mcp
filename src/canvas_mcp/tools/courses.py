@@ -16,6 +16,7 @@ from ..core.cache import (
 )
 from ..core.client import fetch_all_paginated_results, make_canvas_request
 from ..core.config import get_config
+from ..core.course_sections import snapshot as section_snapshot
 from ..core.credentials import is_http_request_active
 from ..core.dates import format_date
 from ..core.guarded_edit import (
@@ -263,11 +264,16 @@ def register_course_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
     @validate_params
-    async def get_course_details(course_identifier: str | int) -> str:
+    async def get_course_details(
+        course_identifier: str | int, include_sections: bool = False,
+    ) -> str:
         """Get detailed information about a specific course.
 
         Args:
             course_identifier: Course code or Canvas ID
+            include_sections: Include a fresh teacher-only section summary with
+                IDs, cross-list origins, any repeated IDs or names, and aggregate
+                counts if available. This never requests a roster.
         """
         course_id = await get_course_id(course_identifier)
 
@@ -300,6 +306,40 @@ def register_course_tools(mcp: FastMCP) -> None:
             details.append(f"Your role: {', '.join(roles)}")
         else:
             details.append("Your role: You have no enrollment in this course")
+
+        original = response.get("original_name")
+        if original and original != response.get("name"):
+            details.append("Official name: " + fence_untrusted_inline(original, "official course name"))
+        if include_sections:
+            teacher = any(
+                isinstance(e, dict) and e.get("type") in ("teacher", "TeacherEnrollment")
+                for e in response.get("enrollments") or []
+            )
+            if not teacher or str(response.get("id")) != str(course_id):
+                details.append("Sections unavailable. Verify the course ID and your teaching role.")
+            else:
+                try:
+                    report = await section_snapshot(course_id)
+                except ValueError:
+                    details.append("Section list unavailable or inconsistent. No section count verified.")
+                else:
+                    details.append(
+                        f"Course ID: {report['course_id']} | Section rows: {len(report['sections'])}"
+                    )
+                    for section in report["sections"]:
+                        name = fence_untrusted_inline(section["name"], "section name")
+                        line = f"Section {section['id']} | {name}"
+                        if section["original_course"] is not None:
+                            line += f" | Cross-listed from course {section['original_course']}"
+                        if section["total_students"] is not None:
+                            line += f" | Active and invited: {section['total_students']}"
+                        if section["sis_linked"] is True:
+                            line += " | SIS-linked"
+                        details.append(line)
+                    details.append(
+                        f"Repeated IDs: {len(report['repeated_ids'])} | "
+                        f"Repeated names: {len(report['repeated_names'])}"
+                    )
 
         # Prefer to show course code in the output
         course_display = response.get("course_code", course_identifier)

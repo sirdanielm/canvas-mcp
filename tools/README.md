@@ -61,7 +61,7 @@ List the courses **you** are enrolled in, with your role in each.
 "Am I a student or a TA in BADM 350?"
 ```
 
-**Returns:** Course code, name, ID, and your role(s) per course. Reports **all** roles when you hold more than one enrollment in a course (e.g. TA and student).
+Returns each course code, displayed name, official name when different and supplied by Canvas, course ID, term, state and all your enrollment roles. Use the numeric ID to distinguish a repeated course code across terms.
 
 Use this — not [`check_enrollment`](#check_enrollment) — for any question about your own enrollment. `check_enrollment` reads the course roster, which requires roster-admin rights your token probably does not have.
 
@@ -2211,19 +2211,18 @@ List all enrolled courses.
 ---
 
 #### `get_course_details`
-Get detailed course information including syllabus.
+Read course identity, your role, and optional section details.
 
 **Parameters:**
 - `course_identifier`: Course code or ID
+- `include_sections` (optional, default `false`) requests a fresh summary for a teacher. It includes section IDs, names, reported cross-list origins and available aggregate counts. The summary flags repeated IDs and repeated names separately. No roster is requested.
 
 **Example:**
 ```
-"Show me the syllabus for BADM 350"
-"What's the course description for my Marketing class?"
+"Which sections are cross-listed into this course?"
 ```
 
-> Note: `get_course_details` and `get_course_content_overview` return only a short
-> syllabus preview. For the **complete** syllabus body, use `get_syllabus` below.
+Matching section names or counts cannot establish identical membership. For full syllabus text use `get_syllabus`.
 
 ---
 

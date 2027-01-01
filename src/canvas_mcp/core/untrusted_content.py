@@ -91,9 +91,7 @@ READ_TOOL_CONTENT_POLICIES: dict[str, ReadToolContentPolicy] = {
     "get_conversation_details": _fenced("_fence_conversation_fields"),
     "get_course_content_overview": _fenced("fence_untrusted"),
     "get_content_migration_status": _fenced("fence_untrusted"),
-    "get_course_details": _deferred(
-        "Returns course name/code plus platform metadata; course identity is the documented low-risk exception."
-    ),
+    "get_course_details": _fenced("fence_untrusted_inline"),
     "get_course_structure": _fenced("fence_untrusted_inline"),
     "get_discussion_entry_details": _fenced("fence_untrusted"),
     "get_discussion_topic_details": _fenced("fence_untrusted"),
@@ -105,9 +103,7 @@ READ_TOOL_CONTENT_POLICIES: dict[str, ReadToolContentPolicy] = {
     "get_my_course_grades": _deferred(
         "Returns the caller's numeric grades with course name/code, the documented course-identity exception."
     ),
-    "get_my_enrollments": _deferred(
-        "Returns the caller's own roles with course name/code, the documented course-identity exception."
-    ),
+    "get_my_enrollments": _fenced("fence_untrusted_inline"),
     "get_my_peer_reviews_todo": _fenced("fence_untrusted_inline"),
     "get_my_profile": _deferred(
         "Returns only the caller's own minimized profile, the documented self-identity exception."
