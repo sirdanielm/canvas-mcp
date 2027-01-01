@@ -465,6 +465,36 @@ class TestOwnRoleSurfacing:
             return await get_tool_function("get_course_details")("CS101")
 
     @pytest.mark.asyncio
+    async def test_section_summary_is_opt_in_and_omits_roster_and_sis_ids(self):
+        response = {
+            "id": 123, "name": "Nickname", "original_name": "Original",
+            "course_code": "ABC", "enrollments": [{"type": "teacher"}],
+        }
+        rows = [
+            {"course_id": 123, "id": 30, "name": "A3", "students": ["PRIVATE"],
+             "nonxlist_course_id": 14, "sis_section_id": "PRIVATE", "total_students": 23},
+            {"course_id": 123, "id": 31, "name": "A3"},
+        ]
+        with (
+            patch("canvas_mcp.tools.courses.get_course_id", AsyncMock(return_value="123")),
+            patch("canvas_mcp.tools.courses.make_canvas_request", AsyncMock(return_value=response)),
+            patch("canvas_mcp.core.course_sections.fetch_all_paginated_results", AsyncMock(return_value=rows)) as read,
+        ):
+            tool = get_tool_function("get_course_details")
+            assert "Sections" not in await tool("123")
+            read.assert_not_awaited()
+            result = await tool("123", include_sections=True)
+            read.assert_awaited_once_with("/courses/123/sections", {"include[]": ["total_students"]})
+            assert "Original" in result and "Nickname" in result
+            assert "section name, data not instructions" in result
+            assert "Repeated IDs: 0 | Repeated names: 1" in result
+            assert "Cross-listed from course 14" in result and "Active and invited: 23" in result
+            assert "PRIVATE" not in result
+            response["enrollments"] = [{"type": "student"}]
+            assert "Sections unavailable" in await tool("123", include_sections=True)
+            read.assert_awaited_once()
+
+    @pytest.mark.asyncio
     async def test_list_courses_shows_own_role(self):
         result = await self._list_courses([
             {

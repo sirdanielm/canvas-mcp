@@ -228,9 +228,9 @@ Content access tools available to all authenticated users.
 | Tool | Purpose |
 |------|---------|
 | `get_my_profile` | Who am I? Your own Canvas user ID, name, login ID |
-| `get_my_enrollments` | What am I enrolled in, and as what role? Needs no roster permission |
+| `get_my_enrollments` | Your courses, roles, terms, and course states. Use `include_concluded=true` for historical IDs. Canvas may display a personal nickname alongside an official name. |
 | `list_courses` | Enrolled courses (includes your own role in each) |
-| `get_course_details` | Course info and syllabus (includes your own role) |
+| `get_course_details` | Your role and course identity. For a teacher, `include_sections=true` adds IDs, section names, cross-list origins and aggregate counts without roster data. See the [local course history operator](course-history.md) for separate, explicitly scoped actions. |
 | `get_syllabus` | Full Syllabus tab content (text/html/both), complete by default; the optional `max_chars` cap is the only way it is cut, and a cut is marked `[truncated at N characters]`. Educators write it with `update_syllabus` |
 | `list_pages` | Course pages |
 | `get_page_content` | Read page content, complete |
