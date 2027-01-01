@@ -44,6 +44,31 @@ async def test_short_page_with_next_link_is_not_truncated():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cycle", [True, False])
+async def test_relative_bank_links_reuse_exact_endpoint_and_cursor(cycle):
+    seen = []
+    path = "/api/v1/question_banks/61/questions"
+    cursor = "?page=2&cursor=x%2By&include[]=a&include[]=b"
+
+    async def transport(request):
+        seen.append(str(request.url))
+        if len(seen) == 1:
+            target = request.url.raw_path.decode() if cycle else path + cursor
+            return httpx.Response(200, json=[{"id": 7}], headers={"Link": f'<{target}>; rel="next"'})
+        return httpx.Response(200, json=[{"id": 8}])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        with patch.object(cm, "_get_http_client", return_value=client):
+            result = await cm.fetch_all_paginated_results("/question_banks/61/questions")
+    if cycle:
+        assert "cycle" in result["error"].lower()
+        assert len(seen) == 1
+    else:
+        assert result == [{"id": 7}, {"id": 8}]
+        assert seen[1:] == ["https://canvas.example" + path + cursor]
+
+
+@pytest.mark.asyncio
 async def test_cyclic_next_link_fails_without_repeating_page():
     seen = []
 
@@ -163,7 +188,10 @@ async def test_unbounded_unique_next_links_hit_explicit_budget(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("target", ["https://evil.example/api/v1/courses?page=2",
-                                    "https://canvas.example/api/v1/users?page=2"])
+                                    "https://canvas.example/api/v1/users?page=2",
+                                    "/api/v1/users?page=2",
+                                    "//evil.example/api/v1/courses?page=2",
+                                    "/api/v1/courses?page=2#other"])
 async def test_pagination_cannot_redirect_credentials_or_change_endpoint(target):
     seen = []
 

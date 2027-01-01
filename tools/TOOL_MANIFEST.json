@@ -4950,6 +4950,31 @@
         }
       ]
     },
+    "quiz_authoring": {
+      "launcher": "scripts/quiz_authoring.py --profile <private-file>",
+      "role": "educator",
+      "transport": "stdio",
+      "default_catalog": false,
+      "documentation": "docs/quiz-authoring-profile.md",
+      "tools": [
+        {
+          "name": "inspect_quiz_drafts",
+          "effect": "READ"
+        },
+        {
+          "name": "inspect_quiz_export",
+          "effect": "READ"
+        },
+        {
+          "name": "create_unpublished_quiz_set",
+          "effect": "CANVAS_WRITE"
+        },
+        {
+          "name": "create_quiz_verification_export",
+          "effect": "CANVAS_WRITE"
+        }
+      ]
+    },
     "module_authoring": {
       "startup_flag": "--module-authoring-only",
       "role": "educator",

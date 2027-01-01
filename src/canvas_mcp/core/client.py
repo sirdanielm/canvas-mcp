@@ -926,6 +926,16 @@ async def fetch_all_paginated_results(
         if not next_url:
             break
         try:
+            # Some Canvas collections (including bank questions) return a
+            # root-relative Link. Accept only the exact raw request path.
+            # Carry over the opaque query without taking an origin from it.
+            if current and next_url.startswith("/"):
+                page = httpx.URL(current)
+                path, _, _ = next_url.partition("?")
+                if (path.startswith("//") or "#" in next_url
+                        or path != page.raw_path.partition(b"?")[0].decode("ascii")):
+                    return {"error": "Invalid pagination link: origin or endpoint changed"}
+                next_url = str(page.copy_with(query=httpx.URL(next_url).query))
             next_identity = str(httpx.URL(next_url))
         except httpx.InvalidURL:
             return {"error": "Invalid pagination link"}

@@ -67,6 +67,10 @@ def _registry() -> FastMCP:
     module_service = Mock(spec=ModuleAuthoring)
     module_service.publication_enabled = True
     register_module_authoring_tools(mcp, module_service)
+    from canvas_mcp.quiz_authoring.server import register_quiz_tools
+
+    # Keep the policy registry portable. The operator's private journal uses POSIX locks.
+    register_quiz_tools(mcp, Mock(spec=["execute", "export"]))
     return mcp
 
 

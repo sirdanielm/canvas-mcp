@@ -25,6 +25,10 @@ Existing installed services keep their loaded source until separately updated.
 
 ## Choose the workflow
 
+For a mixed question bank and a draft New Quiz with random draws, use the
+[local quiz authoring profile](docs/quiz-authoring-profile.md). It uses the
+teacher's Python connection and has no publication tool.
+
 For a gradebook update, refresh Core GET and Adv GET in the central workbook
 and verify the finalized receipt. A private library capture does not update
 the Sheet. Private EDIT staging and live Canvas score/comment delivery are

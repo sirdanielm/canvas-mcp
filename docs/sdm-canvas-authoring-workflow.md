@@ -16,6 +16,10 @@ This guide records the operating contract for the local `canvas-authoring` MCP c
 
 The local Codex configuration is the practical capability boundary. `config/sdm-authoring.toml.example` exposes only course, assignment, rubric and module tools. It excludes grading, messaging, enrollment and generic code execution. Canvas account permissions remain the ultimate server-side boundary.
 
+For bank-backed unit quizzes, use the separate [unpublished quiz
+profile](quiz-authoring-profile.md). Its permissions, receipts and readback
+stay separate from the module authoring connection.
+
 ## Local setup and connection checks
 
 From the repository root on macOS:
