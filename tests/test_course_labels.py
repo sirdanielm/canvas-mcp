@@ -5,10 +5,10 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
+from test_course_history import course
 
 from canvas_mcp.course_history import api, labels
 from canvas_mcp.course_history.journal import Hold, Run
-from tests.test_course_history import course
 
 
 def sample(**changes):

@@ -96,11 +96,12 @@ def test_script_boundary_and_network_policy():
 
 
 def test_offline_catalog_validates_both_packaged_and_local_copies(tmp_path):
+    from test_course_history import course
+
     from canvas_mcp.course_history import bundle, labels
     from canvas_mcp.course_history.api import project
     from canvas_mcp.course_history.journal import Run, save
     from canvas_mcp.mirror.core import encoded, sha
-    from tests.test_course_history import course
 
     with Run(tmp_path) as run:
         before = project(course(id=42, original_name="Chem", course_code="A2"))

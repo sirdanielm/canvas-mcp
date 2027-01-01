@@ -3,10 +3,10 @@
 from unittest.mock import AsyncMock
 
 import pytest
+from test_course_history import course
 
 from canvas_mcp.course_history import api, exports, labels
 from canvas_mcp.course_history.journal import Hold, Run, load
-from tests.test_course_history import course
 
 
 def sample():

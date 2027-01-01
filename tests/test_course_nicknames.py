@@ -3,11 +3,11 @@
 from unittest.mock import AsyncMock
 
 import pytest
+from test_course_history import course
 
 from canvas_mcp.course_history import api, nicknames
 from canvas_mcp.course_history.journal import Hold, Run, load, save
 from canvas_mcp.mirror.core import ORIGIN, encoded, sha
-from tests.test_course_history import course
 
 
 def prepare(monkeypatch):
