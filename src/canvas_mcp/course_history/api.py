@@ -50,15 +50,23 @@ def teacher(row: Row) -> bool:
 
 
 def project(course: Row) -> Row:
+    require(teacher(course), "TEACHING_COURSE_REQUIRED")
+    return _projection(course)
+
+
+def _projection(course: Row) -> Row:
     cid = numeric(course.get("id"))
-    require(
-        teacher(course) and course.get("workflow_state") in STATES,
-        "TEACHING_COURSE_REQUIRED",
-    )
+    require(course.get("workflow_state") in STATES, "TEACHING_COURSE_REQUIRED")
     term = course.get("term") or {}
+    require(isinstance(term, dict), "INVALID_TERM")
     sections = course.get("sections")
+    require(sections is None or isinstance(sections, list), "INVALID_SECTIONS")
     details = None
     if isinstance(sections, list):
+        require(
+            all(isinstance(s, dict) and "id" in s for s in sections),
+            "INVALID_SECTIONS",
+        )
         details = sorted(
             [{"id": int(numeric(s["id"])), "name": s.get("name")} for s in sections],
             key=lambda r: r["id"],
@@ -87,7 +95,8 @@ def project(course: Row) -> Row:
     }
 
 
-async def inventory() -> dict[str, Row]:
+async def inventory(*, held: dict[str, str] | None = None) -> dict[str, Row]:
+    """Keep identifiable bad projections out of every candidate set."""
     rows = checked(
         await fetch_all_paginated_results(
             "/courses",
@@ -100,14 +109,20 @@ async def inventory() -> dict[str, Row]:
         list,
     )
     result = {}
+    seen: set[str] = set()
     for row in rows:
         require(isinstance(row, dict), "INVALID_COURSE")
         if not teacher(row):
             continue
-        item = project(row)
-        require(item["id"] not in result, "DUPLICATE_COURSE")
-        result[item["id"]] = item
-    require(result, "TEACHING_COURSES_NOT_FOUND")
+        cid = numeric(row.get("id"))
+        require(cid not in seen, "DUPLICATE_COURSE")
+        seen.add(cid)
+        try:
+            result[cid] = project(row)
+        except Hold as exc:
+            if held is not None:
+                held[cid] = exc.code
+    require(seen, "TEACHING_COURSES_NOT_FOUND")
     return result
 
 
@@ -125,14 +140,9 @@ async def details(cid: str) -> Row:
         current = (await inventory()).get(cid)
         if current is None or current["state"] != "completed":
             raise Hold("TEACHING_COURSE_REQUIRED")
-        require(row.get("workflow_state") == "completed", "COURSE_MISMATCH")
-        require(
-            row.get("course_code") == current["code"]
-            and (row.get("original_name") or row.get("name")) == current["name"]
-            and row.get("enrollment_term_id") == current["term_id"],
-            "COURSE_MISMATCH",
-        )
-        return current
+        observed = _projection(row)
+        require(observed == current, "COURSE_MISMATCH")
+        return observed
     return project(row)
 
 

@@ -42,6 +42,42 @@ async def test_inventory_only_projects_teacher_course_identity(tmp_path):
     assert "enrollment_state" not in params
 
 
+async def test_inventory_isolates_ambiguous_section_rows(monkeypatch):
+    repeated = course(id=16, sections=course()["sections"] * 2)
+    invalid = course(id=17, sections=[None])
+    request = AsyncMock(return_value=[repeated, course(), invalid])
+    monkeypatch.setattr(api, "fetch_all_paginated_results", request)
+    held = {}
+    assert await api.inventory(held=held) == {"15": api.project(course())}
+    assert held == {"16": "DUPLICATE_SECTION", "17": "INVALID_SECTIONS"}
+    assert await api.inventory() == {"15": api.project(course())}
+    request.return_value = [repeated, course(id=16)]
+    with pytest.raises(Hold, match="DUPLICATE_COURSE"):
+        await api.inventory()
+
+
+async def test_concluded_teacher_fallback_binds_full_single_course_view(monkeypatch):
+    teacher = course(workflow_state="completed", account_id=3)
+    request = AsyncMock(return_value={**teacher, "enrollments": []})
+    monkeypatch.setattr(api, "make_canvas_request", request)
+    monkeypatch.setattr(
+        api, "fetch_all_paginated_results", AsyncMock(return_value=[teacher])
+    )
+    assert await api.details("15") == api.project(teacher)
+    for changed in [
+        {"account_id": 4},
+        {"sis_course_id": "changed"},
+        {"start_at": "later"},
+        {"sections": [{"id": 64, "name": "A1"}]},
+        {"sections": []},
+        {"term": {"name": "different"}},
+        {"workflow_state": "available"},
+    ]:
+        request.return_value = {**teacher, "enrollments": [], **changed}
+        with pytest.raises(Hold, match="COURSE_MISMATCH"):
+            await api.details("15")
+
+
 async def test_refuse_invalid_and_duplicate_courses():
     for value in ([course(), course()], [course(id="../a")], {"error": "PRIVATE"}):
         with (
@@ -61,7 +97,7 @@ def test_journal_separate_private_artifacts_and_durable_events(tmp_path):
     with Run(tmp_path) as restarted:
         assert restarted.id == run.id
         with pytest.raises(Hold), restarted.stage("inspect"):
-            raise Hold("BINDING_CHANGED")
+            api.require(False, "BINDING_CHANGED")
     events = [load(p) for p in sorted((tmp_path / "events").glob("*.json"))]
     assert [e["stage_status"] for e in events] == [
         "RUNNING",

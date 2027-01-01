@@ -34,7 +34,12 @@ course_history sections 41 42
 ```
 
 The inventory records official course names, codes, term dates, state, section
-identities and account bindings. Inspect the protected JSON files privately.
+identities and account bindings. A course with ambiguous embedded section IDs
+or another invalid projection stays out of the selectable inventory. Its ID and
+reason are in the private `held` map. Exit 2 reports these holds while keeping
+valid courses available. A concluded course whose details omit enrollment
+needs an exact match across all projected fields with the teacher inventory.
+Inspect the protected JSON files privately.
 Reconcile terms using section semesters, dated materials, and archive labels.
 Creation dates alone can describe a copied shell. Avoid assigning a single
 semester to a resource space that spans years. Check the selected ID against

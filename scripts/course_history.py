@@ -67,18 +67,23 @@ async def execute(args: argparse.Namespace, run: Run) -> dict[str, Any]:
             account = await api.actor()
             if args.command == "inventory":
                 require(not source_path.exists(), "INVENTORY_EXISTS")
-                rows = await api.inventory()
+                held: dict[str, str] = {}
+                rows = await api.inventory(held=held)
                 snapshot = {
                     "schema": 1,
                     "actor": account,
                     "origin": ORIGIN,
                     "observed": now(),
                     "courses": rows,
+                    "held": held,
                 }
                 save(source_path, snapshot)
                 require(load(source_path) == snapshot, "INVENTORY_READBACK_FAILED")
-                event.finish("COMPLETE", "VERIFIED", {"courses": len(rows)})
-                return {"status": "VERIFIED", "courses": len(rows)}
+                counts = {"courses": len(rows), "held": len(held)}
+                if held:
+                    event.reason = "COURSE_PROJECTION_HELD"
+                event.finish("HELD" if held else "COMPLETE", "VERIFIED", counts)
+                return {"status": "HELD" if held else "VERIFIED", **counts}
             source = load(source_path)
             require(
                 source["actor"] == account and source["origin"] == ORIGIN,
