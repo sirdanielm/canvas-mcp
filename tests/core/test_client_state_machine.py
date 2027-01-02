@@ -191,6 +191,9 @@ async def test_unbounded_unique_next_links_hit_explicit_budget(monkeypatch):
                                     "https://canvas.example/api/v1/users?page=2",
                                     "/api/v1/users?page=2",
                                     "//evil.example/api/v1/courses?page=2",
+                                    "//canvas.example/api/v1/courses?page=2",
+                                    "/api/v1/other/../courses?page=2",
+                                    "?page=2#fragment",
                                     "/api/v1/courses?page=2#other"])
 async def test_pagination_cannot_redirect_credentials_or_change_endpoint(target):
     seen = []
@@ -269,3 +272,90 @@ async def test_retry_reselects_client_after_cleanup_during_backoff():
         result = await cm.make_canvas_request("get", "/courses")
     await new.aclose()
     assert result == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("links", [
+    ["<https://canvas.example/api/v1/courses/12/assignments/42/submissions?cursor=second>; rel=next",
+     "<https://canvas.example/api/v1/courses/12/assignments/42/submissions?cursor=third>; rel=next"],
+    ['<?cursor=second>; rel="Next next"'],
+    ["<?cursor=second>; rel=next, broken"],
+    ["<?cursor=second>; anchor=elsewhere; rel=next"],
+])
+async def test_submission_inventory_rejects_ambiguous_continuation(links: list[str]) -> None:
+    """A malformed continuation must not report an incomplete inventory as done."""
+    seen = []
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=[{"assignment_id": 42, "attempt": 1}],
+                              headers=[("Link", link) for link in links])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        with patch.object(cm, "_get_http_client", return_value=client):
+            result = await cm.fetch_all_paginated_results("/courses/12/assignments/42/submissions")
+    assert "pagination" in result["error"].lower()
+    assert len(seen) == 1
+
+
+@pytest.mark.asyncio
+async def test_submission_inventory_follows_relative_combined_relation() -> None:
+    seen = []
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if len(seen) == 1:
+            return httpx.Response(200, json=[{"assignment_id": 42, "attempt": 1}],
+                                  headers={"Link": '<?cursor=opaque%2Bvalue>; title="one, two"; rel="last NEXT"'})
+        assert request.url.query == b"cursor=opaque%2Bvalue"
+        return httpx.Response(200, json=[{"assignment_id": 42, "attempt": 2}])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        with patch.object(cm, "_get_http_client", return_value=client):
+            result = await cm.fetch_all_paginated_results("/courses/12/assignments/42/submissions")
+    assert [r["attempt"] for r in result] == [1, 2]
+    assert len(seen) == 2
+
+
+@pytest.mark.asyncio
+async def test_submission_inventory_discards_prior_page_on_bad_continuation() -> None:
+    seen = []
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if len(seen) == 1:
+            return httpx.Response(200, json=[{"assignment_id": 42, "attempt": 1}],
+                                  headers={"Link": "<?cursor=second>; rel=next"})
+        return httpx.Response(200, json=[{"assignment_id": 42, "attempt": 2}],
+                              headers={"Link": "<?cursor=third>; rel=next, broken"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        with patch.object(cm, "_get_http_client", return_value=client):
+            result = await cm.fetch_all_paginated_results("/courses/12/assignments/42/submissions")
+    assert isinstance(result, dict) and "pagination" in result["error"].lower()
+    assert len(seen) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("link", [
+    '<?page=2>; rel="last NEXT"',
+    '<?page=1>; rel="previous"',
+    '<?page=2>; rel=next, broken',
+    '<?page=2>; rel="NeXt next"',
+])
+async def test_incomplete_single_submission_cannot_verify_feedback(link: str) -> None:
+    check = cm.SubmissionCommentCheck("Only synthetic feedback")
+    calls = []
+
+    def read(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        return httpx.Response(200, json={"submission_comments": [{"comment": check.expected}]},
+                              headers={"Link": link})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(read)) as client:
+        with patch.object(cm, "_get_http_client", return_value=client):
+            await cm.make_canvas_request(
+                "get", "/courses/12/assignments/42/submissions/9", _comment_check=check
+            )
+    assert calls == ["GET"]
+    assert not check.verified
