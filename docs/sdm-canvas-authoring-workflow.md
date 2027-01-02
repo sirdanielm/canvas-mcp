@@ -140,7 +140,8 @@ not permission to clamp grades or retroactively edit published work.
 
 Use the due date approved for each section. When the chemistry course plan uses
 the first assigned date as the due date, take it from the section's calendar
-entry for the initial assignment. Bind real section identifiers, honor the course
+entry for the initial assignment. A later continuation or review session does
+not change that date. Bind real section identifiers, honor the course
 time zone, and preserve unrelated availability and publication. If an assigned
 date cannot be verified, hold the date for review rather than guessing or giving
 all sections the same date.
@@ -170,14 +171,16 @@ For video activities launched through an External Tool, use:
 
 Keep the closing parenthesis in these External Tool examples. For native file
 uploads, text entry or paper hand-in, describe the corresponding submission
-action. Apply the yellow highlight and underline styling to the banner.
+action. Match the closing directions to the opening banner. Apply the yellow
+highlight and underline styling to the banner.
 
 Before publishing an item or replacing a published link, verify each student
 resource under the approved audience and school's sharing policy. Use link-viewer
 access with discoverability off only if it is approved for that exact student-facing
 worksheet or deck; record any policy restriction rather than widening access. Check the
 exact file and keep teacher keys, presenter notes, completed work and folders
-within their existing access boundaries.
+within their existing access boundaries. Verify access to the exact file before
+handoff. Sharing a resource does not authorize publishing its Canvas draft.
 
 ## Embedded rubric policy
 
@@ -224,7 +227,8 @@ For the chemistry course structure:
 
 - Put review slides and the track-appropriate study guide at the top.
 - Add the test date as a subheader.
-- Group each day's assignment with its external slide link.
+- Put the external slide link directly below its assignment. Link a shared deck
+  once and give distinct decks their own block labels.
 - Use block labels such as `A13/B13 slides`, not `day 13 slides`.
 - Preserve assignment order and Core/Advanced differences.
 

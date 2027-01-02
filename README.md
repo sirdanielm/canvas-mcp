@@ -49,15 +49,16 @@ independent lane.
 
 Read [goals and status](docs/goals-and-status.md) for the agenda, dated source
 milestones and actual capability limits. A source merge does not identify or
-upgrade the running MCP service. LocalGrAss owns shared review tools; Canvas
-owns observations, GET/EDIT integrity and installed Canvas bindings.
+upgrade the running MCP service. Canvas MCP is the shared Canvas connection
+for GrAss, GAL and other clients. See [ownership and data contracts](docs/grass-workflow-integration.md)
+for intake, gradebook snapshots and teacher review.
 
 | Task | Start here |
 | --- | --- |
 | Read Canvas or use enabled MCP tools | [Installation](docs/installation.md), [tool guide](tools/README.md) |
 | Send or verify one Canvas score or comment | [Individual scores and feedback](OPERATOR-MANUAL.md#individual-canvas-scores-and-feedback) |
 | Apply approved full credit for a paper checklist with a posted zero and no Canvas attempt | [Manual paper-credit reconciliation](docs/sdm-gradebook-workflow.md#manual-paper-credit-reconciliation) |
-| Download new or changed submission files | [Private submission archive](OPERATOR-MANUAL.md#download-submission-files) |
+| Check submission file availability and retention | [Private submission archive](OPERATOR-MANUAL.md#download-submission-files) |
 | Refresh/compare gradebook GET and EDIT | [Gradebook workflow](docs/sdm-gradebook-workflow.md), [worker](docs/sdm-gradebook-worker.md) |
 | Inspect gradebook snapshots, comparisons and historical status without writer controls | [Read-only gradebook connection](docs/gradebook-read-only-profile.md) |
 | Archive and inspect course content | [GET-only course mirror](docs/course-mirror.md) |

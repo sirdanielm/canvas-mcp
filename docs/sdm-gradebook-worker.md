@@ -14,8 +14,9 @@ READY before requesting work.
 ## Architecture and authority
 
 The Chemistry Sheet is the teacher's working gradebook. The separate private
-archive keeps the locally verified Canvas downloads and submission evidence.
-Its scheduled download and the Sheet refresh have separate completion receipts.
+archive records retained submission evidence and its provenance. A
+[no-download hold](../OPERATOR-MANUAL.md#download-submission-files) leaves
+the gradebook GET route independent. Check each operation's own receipt.
 
 An explicit request fixes both courses, workbook and operation identity. Complete
 Canvas capture and fresh native preflight precede one atomic Sheets grade-data
