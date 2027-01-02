@@ -67,13 +67,15 @@ async def _download(
     external: httpx.AsyncClient,
     metadata: dict[str, Any],
     target: Path,
+    *,
+    max_bytes: int = MAX_FILE_BYTES,
 ) -> dict[str, Any]:
     identity = course_id(metadata["id"])
     expected = metadata.get("size")
     if (
         not isinstance(expected, int)
         or isinstance(expected, bool)
-        or not 0 <= expected <= MAX_FILE_BYTES
+        or not 0 <= expected <= max_bytes
     ):
         raise MirrorError("FILE_SIZE_BOUND_REQUIRED")
     url = metadata.get("url", "")
@@ -130,7 +132,7 @@ async def _download(
                 with os.fdopen(fd, "wb") as stream:
                     async for chunk in response.aiter_bytes(8192):
                         count += len(chunk)
-                        if count > expected or count > MAX_FILE_BYTES:
+                        if count > expected or count > max_bytes:
                             raise MirrorError("FILE_SIZE_MISMATCH")
                         digest.update(chunk)
                         stream.write(chunk)

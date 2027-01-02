@@ -20,6 +20,13 @@ When bumping the version in `pyproject.toml`, also update:
 
 > `manifest.json` (Desktop Extension) does **not** need a manual bump — `create-release.yml` stamps the tag version into it and attaches `canvas-mcp.mcpb` to the GitHub Release automatically. The committed `manifest.json` version is just a default.
 
+## SDM local gradebook connection adoption
+
+Use the [local release gate](../docs/local-gradebook-release-gate.md) before
+the supported configuration installer or its control-only update modes. The gate
+does not change upstream package publishing or GitHub rules. Record source,
+tests, independent review, configuration adoption, and runtime/readback separately.
+
 ## Pending for the next release
 
 - SDM `main` includes the gradebook worker, integrity-checked private PIN exporter and publication-free archive preflight; these are merged source features, not claims about the upstream v1.13.0 package. Use [repository maintenance](../docs/repository-maintenance.md) for ownership and integration boundaries.

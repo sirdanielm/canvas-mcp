@@ -3,6 +3,7 @@
 import re
 from html.parser import HTMLParser
 from typing import Any
+from urllib.parse import urlparse
 
 from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
@@ -15,6 +16,7 @@ from ..core.cache import (
 )
 from ..core.client import fetch_all_paginated_results, make_canvas_request
 from ..core.config import get_config
+from ..core.course_sections import snapshot as section_snapshot
 from ..core.credentials import is_http_request_active
 from ..core.dates import format_date
 from ..core.guarded_edit import (
@@ -27,13 +29,14 @@ from ..core.guarded_edit import (
     check_require,
     validate_guard,
 )
-from ..core.html import strip_html_tags
+from ..core.html import iter_html_tags, strip_html_tags, unescape_html
 from ..core.tool_results import FULL_CONTENT_TOOL_META
 from ..core.untrusted_content import (
     FENCE_LEAK_ERROR,
     contains_fence_markers,
     fence_untrusted,
     fence_untrusted_inline,
+    format_canvas_error,
 )
 from ..core.validation import numeric_id_error, page_slug_error, validate_params
 from ..core.write_confirmation import (
@@ -47,6 +50,24 @@ from .self_identity import _own_roles
 # get_course_content_overview counts module items for this many modules only,
 # to bound API calls; the output states the cap whenever it applies.
 MODULE_ITEM_ANALYSIS_LIMIT = 10
+
+
+def _syllabus_links(body: str) -> list[str]:
+    """Keep destinations using the same bounded tokenizer as text extraction."""
+    links: list[str] = []
+    seen: set[str] = set()
+    for tag in iter_html_tags(body):
+        if tag.name != 'a' or tag.closing or 'href' not in tag.attributes:
+            continue
+        href = unescape_html(tag.attributes['href'].value)
+        try:
+            scheme = urlparse(href).scheme.lower()
+        except ValueError:
+            continue
+        if href and scheme in ('', 'http', 'https', 'mailto') and href not in seen:
+            seen.add(href)
+            links.append(href)
+    return links
 
 # Replacing a syllabus that already has content destroys the only copy Canvas
 # keeps -- syllabus_body carries no revision history, unlike a wiki page. So
@@ -243,11 +264,16 @@ def register_course_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
     @validate_params
-    async def get_course_details(course_identifier: str | int) -> str:
+    async def get_course_details(
+        course_identifier: str | int, include_sections: bool = False,
+    ) -> str:
         """Get detailed information about a specific course.
 
         Args:
             course_identifier: Course code or Canvas ID
+            include_sections: Include a fresh teacher-only section summary with
+                IDs, cross-list origins, any repeated IDs or names, and aggregate
+                counts if available. This never requests a roster.
         """
         course_id = await get_course_id(course_identifier)
 
@@ -280,6 +306,40 @@ def register_course_tools(mcp: FastMCP) -> None:
             details.append(f"Your role: {', '.join(roles)}")
         else:
             details.append("Your role: You have no enrollment in this course")
+
+        original = response.get("original_name")
+        if original and original != response.get("name"):
+            details.append("Official name: " + fence_untrusted_inline(original, "official course name"))
+        if include_sections:
+            teacher = any(
+                isinstance(e, dict) and e.get("type") in ("teacher", "TeacherEnrollment")
+                for e in response.get("enrollments") or []
+            )
+            if not teacher or str(response.get("id")) != str(course_id):
+                details.append("Sections unavailable. Verify the course ID and your teaching role.")
+            else:
+                try:
+                    report = await section_snapshot(course_id)
+                except ValueError:
+                    details.append("Section list unavailable or inconsistent. No section count verified.")
+                else:
+                    details.append(
+                        f"Course ID: {report['course_id']} | Section rows: {len(report['sections'])}"
+                    )
+                    for section in report["sections"]:
+                        name = fence_untrusted_inline(section["name"], "section name")
+                        line = f"Section {section['id']} | {name}"
+                        if section["original_course"] is not None:
+                            line += f" | Cross-listed from course {section['original_course']}"
+                        if section["total_students"] is not None:
+                            line += f" | Active and invited: {section['total_students']}"
+                        if section["sis_linked"] is True:
+                            line += " | SIS-linked"
+                        details.append(line)
+                    details.append(
+                        f"Repeated IDs: {len(report['repeated_ids'])} | "
+                        f"Repeated names: {len(report['repeated_names'])}"
+                    )
 
         # Prefer to show course code in the output
         course_display = response.get("course_code", course_identifier)
@@ -428,6 +488,9 @@ def register_course_tools(mcp: FastMCP) -> None:
                         )
 
                 overview_sections.append("\n".join(pages_summary))
+            else:
+                detail = pages.get('error', 'invalid response') if isinstance(pages, dict) else 'invalid response'
+                overview_sections.append(f"\nPages unavailable: {format_canvas_error(detail)}")
 
         # Get modules if requested
         if include_modules:
@@ -501,6 +564,9 @@ def register_course_tools(mcp: FastMCP) -> None:
                         )
 
                 overview_sections.append("\n".join(modules_summary))
+            else:
+                detail = modules.get('error', 'invalid response') if isinstance(modules, dict) else 'invalid response'
+                overview_sections.append(f"\nModules unavailable: {format_canvas_error(detail)}")
 
         # Get syllabus content if requested
         if include_syllabus:
@@ -537,6 +603,13 @@ def register_course_tools(mcp: FastMCP) -> None:
                             "  (Preview of the first 1000 characters; get_syllabus "
                             "returns the complete syllabus.)"
                         )
+
+                    links = _syllabus_links(syllabus_body)
+                    if links:
+                        syllabus_summary.append(fence_untrusted(
+                            'Links in syllabus:\n' + '\n'.join(links),
+                            'syllabus link destinations',
+                        ))
 
                     overview_sections.append("\n".join(syllabus_summary))
                 else:
@@ -845,7 +918,8 @@ def register_shared_content_tools(mcp: FastMCP) -> None:
             content_id = item.get("content_id")
             url = item.get("url", "")
             external_url = item.get("external_url", "")
-            published = item.get("published", False)
+            published = item.get("published")
+            publication = 'Yes' if published is True else 'No' if published is False else 'Unknown'
 
             result += f"Item: {fence_untrusted_inline(title, 'module item title')}\n"
             result += f"Type: {item_type}\n"
@@ -856,7 +930,7 @@ def register_shared_content_tools(mcp: FastMCP) -> None:
                 result += f"URL: {url}\n"
             if external_url:
                 result += f"External URL: {external_url}\n"
-            result += f"Published: {'Yes' if published else 'No'}\n\n"
+            result += f"Published: {publication}\n\n"
 
         return result
 

@@ -17,10 +17,16 @@ _SUPPORTS_OPEN_DIR_FD = os.open in os.supports_dir_fd
 
 
 class Store:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, initialize: bool = True) -> None:
         self.root = root.resolve()
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(self.root, 0o700)
+        if initialize:
+            self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chmod(self.root, 0o700)
+        else:
+            info = root.lstat()
+            if (self.root != root or not stat.S_ISDIR(info.st_mode)
+                    or info.st_uid != os.getuid() or info.st_mode & 0o077):
+                raise GradebookError("Existing gradebook state directory is not private.")
 
     def save(self, kind: str, value: dict[str, Any]) -> tuple[str, Path]:
         if kind not in (
@@ -38,13 +44,26 @@ class Store:
             validate_envelope_for_save(self, value)
         artifact_id = digest(value)
         path = self.root / f"{kind}-{artifact_id}.json"
+        archived = None
+        if kind == "refresh":
+            from .refresh_archive import archived_bytes, decode_archive
+
+            archived = archived_bytes(self.root, artifact_id)
+            if archived is not None and decode_archive(archived, artifact_id) != value:
+                raise GradebookError("Stored artifact failed integrity verification.")
         fd, temporary = tempfile.mkstemp(prefix=".pending-", dir=self.root)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump(value, stream, allow_nan=False)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
+            if archived is None:
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    json.dump(value, stream, allow_nan=False)
+                    stream.write("\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            else:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(archived)
+                    stream.flush()
+                    os.fsync(stream.fileno())
             try:
                 os.link(temporary, path)
             except FileExistsError:
@@ -74,6 +93,12 @@ class Store:
         if kind == "source_sidecar":
             return self._load_source_sidecar(artifact_id)
         path = self.root / f"{kind}-{artifact_id}.json"
+        if kind == "refresh":
+            from .refresh_archive import archived_bytes, decode_archive
+
+            archived = archived_bytes(self.root, artifact_id)
+            if archived is not None:
+                return decode_archive(archived, artifact_id)
         if path.is_symlink():
             raise GradebookError("Artifact must not be a symlink.")
         try:

@@ -16,7 +16,7 @@
 | Change repository code | [CLAUDE.md](CLAUDE.md); relevant [architecture](internal/architecture.md) or [developer reference](internal/dev-reference.md) sections |
 | Send or verify one Canvas score or feedback comment | Use the configured `canvas-writer` and [individual score and feedback procedure](OPERATOR-MANUAL.md#individual-canvas-scores-and-feedback). The installed `canvas-grade-feedback` skill also covers posted paper work. |
 | Refresh the Chemistry Sheet mirror | Request one refresh on `canvas-gradebook-get` and follow its request ID through final verification. See [gradebook refresh](OPERATOR-MANUAL.md#5-refresh-the-local-gradebook-without-overwriting-edit). |
-| Download Canvas submission attachments | Run the installed [private submission archive](OPERATOR-MANUAL.md#download-submission-files). Its status tool reads the accepted capture. |
+| Locate Canvas submission attachments | Check the [private submission archive](OPERATOR-MANUAL.md#download-submission-files) and its retention policy first. A no-download hold prohibits refilling the cache. |
 | Qualify the Dottie-to-Canvas connection or handle a posting failure | [Canvas MCP reliability runbook](CANVAS-MCP-RELIABILITY.md). Read first; never use a gradebook CSV upload. |
 | Use general Canvas tools | [Tool usage](docs/agent-usage.md), [tool catalog](tools/README.md), or the selected skill |
 | Create/edit curriculum drafts | [Authoring workflow](docs/sdm-canvas-authoring-workflow.md) |
@@ -31,6 +31,22 @@ The main server defaults to read-only on HTTP and stdio. Set
 `ALLOWED_WRITE_TOOLS` to the exact approved tool names for a write-capable
 main-server profile. Dedicated gradebook and ordinary writer services use their
 own operator configuration.
+
+## Shared logging contract
+
+For every new or changed script/stage, follow the versioned
+[shared pipeline logging contract](https://github.com/sirdanielm/GrAss/blob/9a9ce7250a989de4f0d17ac002804936598f0cdd/docs/PIPELINE-LOGGING-CONTRACT.md). Reuse
+existing durable receipts and logs; document and test an equivalent mapping
+where this architecture uses different fields. Record stable event/run,
+sequence/stage/attempt correlation IDs and measured UTC stage, execution and
+run timing; typed status, coverage and receipt/readback state; and actual
+provider billing tags and usage where applicable. Distinguish proven
+zero (new calls/usage) from null (unobserved/not applicable), saved evidence from
+new spend, and estimates from billing. Never log credentials, identities, raw
+student evidence or sensitive request bodies. A deviation needs a documented
+reason, alternative evidence, owner and test, not silent omission. Preserve
+existing operator, student/attempt, review and delivery authority protections;
+logging is not publication or provider-call authorization.
 
 ## Classroom correctness
 

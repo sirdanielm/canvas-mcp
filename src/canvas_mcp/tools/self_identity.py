@@ -15,6 +15,7 @@ from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from ..core.client import fetch_all_paginated_results, make_canvas_request
+from ..core.untrusted_content import fence_untrusted_inline
 from ..core.validation import validate_params
 
 
@@ -46,7 +47,7 @@ def register_self_identity_tools(mcp: FastMCP) -> None:
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
     @validate_params
     async def get_my_enrollments(include_concluded: bool = False) -> str:
-        """List the courses YOU are enrolled in, with your role in each.
+        """List your enrollments, roles, terms and course visibility states.
 
         Use this — not check_enrollment — for any question about your own
         enrollment. check_enrollment reads the course roster, which requires
@@ -96,10 +97,26 @@ def register_self_identity_tools(mcp: FastMCP) -> None:
         for course in courses:
             roles = _own_roles(course)
             role_text = ", ".join(roles) if roles else "no enrollment reported"
+            term = course.get("term")
+            term_name = term.get("name") if isinstance(term, dict) else None
+            term_text = (
+                fence_untrusted_inline(term_name, "term name")
+                if isinstance(term_name, str) and term_name else "not reported"
+            )
+            state = course.get("workflow_state")
+            if state not in ("available", "unpublished", "completed"):
+                state = "not reported"
+            official = course.get("original_name")
+            extra = ""
+            if official and official != course.get("name"):
+                extra = "Official name: " + fence_untrusted_inline(official, "official course name") + "\n"
             lines.append(
                 f"Code: {course.get('course_code', 'No code')}\n"
                 f"Name: {course.get('name', 'Unnamed course')}\n"
                 f"ID: {course.get('id')}\n"
+                f"{extra}"
+                f"Term: {term_text}\n"
+                f"Course state: {state}\n"
                 f"Your role: {role_text}\n"
             )
 

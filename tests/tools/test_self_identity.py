@@ -109,6 +109,20 @@ class TestOwnRoles:
 
 
 class TestGetMyEnrollments:
+    async def test_terms_disambiguate_repeated_codes_without_extra_requests(self):
+        rows = [
+            {**_course(enrollments=[_enrollment()]), "id": ident,
+             "term": {"name": term}, "workflow_state": state}
+            for ident, term, state in (
+                (41, "School S1", "available"), (45, "School S2", "unpublished")
+            )
+        ]
+        result, mock_fetch = await self._call(rows, include_concluded=True)
+        assert "School S1" in result and "School S2" in result
+        assert "Course state: unpublished" in result
+        assert "Course state: available" in result
+        mock_fetch.assert_awaited_once()
+
     @staticmethod
     async def _call(return_value, **kwargs):
         with patch(

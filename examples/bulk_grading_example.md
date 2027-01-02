@@ -24,7 +24,7 @@ instructor approval before applying. A `graded` count during dry run means
 would-be results, not saved grades. Use `grade` for a direct score or
 `rubricAssessment` for rubric scoring; top-level `points` is deprecated and ignored.
 
-For rubric scoring, use the assignment-associated rubric, verify `use_rubric_for_grading=true`, and use every real criterion ID, including criteria awarded zero points. A partial assessment may be dispatched before the result is reported unconfirmed; inspect Canvas before retrying. Single-criterion examples below assume that criterion is the complete assignment rubric.
+For rubric scoring, use the assignment-associated rubric, verify `use_rubric_for_grading=true`, and use every real criterion ID, including criteria awarded zero points. The Python tools require a complete assessment and a verified ungraded, non-excused first submission. Resolve missing evidence and existing grades with the teacher. Check any uncertain write in Canvas before retrying. Single-criterion examples below assume that criterion is the complete assignment rubric.
 
 `analyzeNotebook` and related helpers below are illustrative placeholders, not supplied library functions. Do not execute untrusted submitted code without a separately reviewed isolation plan.
 

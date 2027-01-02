@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Teaching archive · Canvas</title>
+<style>
+:root{color-scheme:light dark;--paper:#f4f5f1;--panel:#fff;--ink:#182f35;--quiet:#50676b;--line:#d7e0dc;--green:#066354;--tint:#e6f2ea;--top:#123b3c;--bright:#c2efc9;--hint:#d6ebe8;--mark:#fff0ae;--muted:#e7eceb;--edge:#b2c9c3}
+@media(prefers-color-scheme:dark){:root{--paper:#111f24;--panel:#192e31;--ink:#ecf4f0;--quiet:#b2c7c6;--line:#365053;--green:#9de2ca;--tint:#214a42;--top:#113535;--bright:#c2efc9;--hint:#d6ebe8;--mark:#6d581d;--muted:#294247;--edge:#64817e}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}button,input,select{font:inherit;color:inherit}button,summary,select{cursor:pointer}button,a{touch-action:manipulation}button{background:var(--panel);border:1px solid var(--edge);padding:.48em .85em;border-radius:8px}button:hover,a:hover,summary:hover{color:var(--green);text-decoration:underline}a{color:var(--green);font-weight:600;text-underline-offset:3px}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--green);outline-offset:3px}
+.wrap{width:min(1160px,92%);margin:auto}header{background:var(--top);color:var(--hint);padding:30px 0 36px}.row,.identity,.tools,.links,.match{display:flex;align-items:center;flex-wrap:wrap;gap:12px}.row{justify-content:space-between}.identity{font-weight:650;letter-spacing:.14em;text-transform:uppercase;color:var(--bright);font-size:12px}.identity svg{width:27px;height:27px}h1,h2,h3,p{margin:0}h1{font:normal clamp(34px,5.3vw,54px)/1.12 Georgia,serif;letter-spacing:-.035em;color:#f6f7ee;margin:21px 0 9px}h2{font-size:1.24rem;letter-spacing:-.02em}h3{font-size:1rem}header small{color:var(--hint);font-size:13px}.meta{color:var(--quiet);font-size:13px}.stats{font-size:15px;font-variant-numeric:tabular-nums;color:var(--hint)}.tools{padding:23px 0 18px;align-items:end;gap:10px}.tools label{flex:1 1 138px;min-width:0;font-weight:600;font-size:13px}.tools label:first-child{flex:3 1 275px}.tools input,.tools select{display:block;background:var(--panel);font-weight:400;border:1px solid var(--edge);border-radius:9px;padding:0 .8em;width:100%;height:44px;margin-top:5px;font-size:15px}.tools button{height:44px}.clear{background:transparent;border-color:transparent;color:var(--green)}.switch{display:flex;gap:4px;border-radius:10px;padding:4px;background:var(--muted)}.switch button{border-color:transparent;background:transparent;font-weight:600;font-size:14px}.switch button[aria-pressed=true]{background:var(--panel);border-color:var(--line);box-shadow:0 1px 3px #071c2620}.summary{margin:2px 0 23px}#result{font-variant-numeric:tabular-nums;font-size:14px;color:var(--quiet)}.group{margin-bottom:26px}.group>h2{margin:0 0 10px}.box{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}.course{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.2fr) auto;gap:18px;padding:18px 20px;align-items:center}.course+.course,article+article{border-top:1px solid var(--line)}.course button.title{background:none;font-size:17px;border:0;border-radius:0;color:var(--green);line-height:1.35;font-weight:650;text-align:left;padding:0}.course small{display:block;margin-top:4px;font-size:13px;color:var(--quiet)}.course span,.course small,.course h3,article,h3,summary{overflow-wrap:anywhere}.links{justify-content:flex-end;gap:15px;font-size:14px}.tag{color:var(--green);background:var(--tint);font-size:12px;font-weight:650;display:inline-block;border-radius:5px;padding:3px 8px;letter-spacing:.02em}.counts{font-size:14px;font-variant-numeric:tabular-nums}.course .counts{color:var(--quiet)}.course .counts strong{display:block;font-size:15px;color:var(--ink)}article{padding:16px 20px}.match{gap:9px;margin-bottom:5px}.match .meta{flex:1 1 140px}.match button{font-size:13px;padding:5px 10px}.match button[aria-pressed=true]{background:var(--tint);color:var(--green)}summary{font-weight:600;font-size:16px;color:var(--ink)}.body{white-space:pre-wrap;font-size:15px;line-height:1.6;max-width:80ch;margin:12px 0 4px;overflow-wrap:anywhere}.preview{font-size:14px;color:var(--quiet);margin-top:6px;overflow-wrap:anywhere}mark{color:var(--ink);background:var(--mark)}#more{display:block;margin:18px auto}#compare:not([hidden]){margin:0 0 24px;padding:18px 20px;background:var(--panel);border:1px solid var(--edge);border-radius:12px}#pairs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:25px;margin-top:12px}#pairs section{min-width:0}#pairs h3{margin-top:5px}#pairs .body{font-size:14px;max-height:50vh;overflow:auto}#pairs .row{justify-content:flex-start}#pairs button{font-size:13px}.empty{padding:25px 20px;border:1px dashed var(--edge);border-radius:12px}.source{font-weight:400;font-size:13px}
+footer{border-top:1px solid var(--line);margin:34px 0;color:var(--quiet);padding-top:18px;font-size:13px}footer p{max-width:100ch;margin:.4em 0}footer summary{font-size:14px}.courseinfo{padding:17px 20px;margin-bottom:16px;background:var(--panel);border:1px solid var(--line);border-radius:12px}.courseinfo .links{justify-content:start;margin:9px 0}.courseinfo p{margin-top:6px;overflow-wrap:anywhere}ol{padding-left:1.2rem}.courseinfo summary{font-size:14px}ol li{overflow-wrap:anywhere}.small{font-size:13px}.small button{font-size:13px}.courseinfo details{margin-top:10px}[hidden]{display:none!important}
+@media(max-width:850px){.course{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:10px}.course .links{grid-column:1/-1;justify-content:start}.course .counts strong{display:inline}.course .counts strong::after{content:" · "}.tools label:first-child{flex:1 1 100%}}
+@media(max-width:550px){header{padding:20px 0 26px}.wrap{width:91%}.course{display:flex;flex-direction:column;align-items:start;gap:8px}.course .links{margin:6px 0}.tools{gap:9px}.tools label{flex-basis:44%}.tools input,.tools select{font-size:16px}.tools button{flex:1 1 38%}.summary{gap:12px}.course,article,#compare:not([hidden]){padding:15px}.links a{padding:5px 0}.switch button{min-height:40px}.match{align-items:start}.match button{min-height:36px}.match .meta{flex-basis:100%}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="row"><div class="identity"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M16 8Q10 4 3 6v19q7-2 13 2 6-4 13-2V6q-7-2-13 2v19"/><path d="M7 12q3 0 6 1m-6 4q3 0 6 1m6-5q3-1 6-1m-6 6q3-1 6-1"/></svg>Canvas &nbsp; / &nbsp; Private library</div><small id="range"></small></div>
+<h1>Teaching archive</h1><p id="stats" class="stats"></p>
+</div></header>
+<main class="wrap">
+<div class="tools">
+<label>Search materials<input type="search" autocomplete="off" id="query" maxlength="180" placeholder="Try bonding, motion, or a lesson title"></label>
+<label>Semester<select id="term"><option value="">All semesters</option></select></label>
+<label>Course<select id="subject"><option value="">All courses</option></select></label>
+<label>Material<select id="kind"><option value="">All types</option></select></label>
+<button class="clear" id="reset">Reset</button>
+</div>
+<div class="row summary"><div class="switch" role="group" aria-label="View"><button id="courses" aria-pressed="true">Courses</button><button id="materials" aria-pressed="false">Materials</button></div><div role="status" aria-live="polite" id="result"></div></div>
+<section id="compare" hidden aria-label="Compare materials"><div class="row"><h2>Compare materials</h2><button id="dismiss">Clear comparison</button></div><div id="pairs"></div></section>
+<div id="list"></div><button id="more" hidden>Show more</button>
+<noscript>This local search needs JavaScript. The course files are available beside this index.</noscript>
+<footer><details><summary>What the archive includes</summary>
+<p>Open a course to see its module order and indexed materials. Select Compare on two materials to read their text side by side. The search runs locally. Canvas links open the original course only when you select them.</p>
+<p>Each package preserves the official name and code at export time. A later Canvas change or personal nickname can differ from what you see here. Chemistry Archive entries are separate copies. Courses spanning multiple terms appear under Reference.</p>
+<p>Each .imscc file is a verified Canvas course export. Keep these files private. The index displays selected text and titles, omitting individual overrides, quiz answers and student discussions. Linked services and cloud documents may require access to the originals. Index counts describe the package, and include unpublished teaching content where exported.</p>
+<p>Use historical material as a teaching reference. Check current standards, dates, access and answer keys before reusing anything with a class.</p>
+</details><p id="source"></p></footer>
+</main>
+<script id="data" type="application/json">{{COURSE_LIBRARY}}</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const create=(type,text,cls)=>{const n=document.createElement(type); if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
+const action=(label,fn,cls)=>{const n=create('button',label,cls);n.type='button';n.addEventListener('click',fn);return n};
+const link=(label,href,download)=>{const a=create('a',label);a.href=href;if(download)a.download=download;else{a.rel='noopener noreferrer';a.target='_blank'}return a};
+const data=JSON.parse($('data').textContent);
+const courses=data.courses, terms=[...new Set(courses.map(c=>c.term))];
+const materials=courses.flatMap(c=>c.items.map(m=>({c,m})));
+const plural=(n,noun)=>n.toLocaleString('en-US')+' '+(n===1?noun:({match:'matches',quiz:'quizzes'}[noun]||noun+'s'));
+const size=n=>n>=1048576?(n/1048576).toFixed(1)+' MiB':Math.ceil(n/1024)+' KiB';
+const label=t=>t==='Reference'?t:(t[0]==='S'?'Spring ':'Fall ')+'20'+t.slice(1);
+const named=terms.filter(t=>t!=='Reference');
+$('range').textContent=named.length?label(named.at(-1))+' – '+label(named[0]):'Reference courses';
+$('stats').textContent=[plural(courses.length,'course export'),plural(materials.length,'indexed material'),plural(courses.reduce((n,c)=>n+c.files,0),'course file')].join('   ·   ');
+$('source').textContent='Verified '+data.date+'  ·  '+size(courses.reduce((n,c)=>n+c.size,0))+' of Canvas packages  ·  Private teaching reference';
+function options(id,values,display=String){for(const v of values){const o=create('option',display(v));o.value=v;$(id).append(o)}}
+options('term',terms,label);options('subject',[...new Set(courses.map(c=>c.subject))].sort());options('kind',[...new Set(materials.map(r=>r.m.kind))].sort());
+let view='courses',active=null,limit=40,pair=[];
+const words=()=>[...new Set($('query').value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean))];
+const relevant=c=>(!$('term').value||c.term===$('term').value)&&(!$('subject').value||c.subject===$('subject').value)&&(!active||active===c);
+const matches=(str,tokens)=>tokens.every(t=>str.toLocaleLowerCase().includes(t));
+const info=(c,m)=>[c.title,m.module,m.points?m.points+' pts':''].filter(Boolean).join('  /  ');
+function links(c){const n=create('div',undefined,'links');n.append(link('Canvas ↗',c.canvas),link('Save .imscc',c.package,c.filename));return n}
+function choose(c){active=c;view='materials';limit=40;render();$('list').scrollIntoView({block:'start'})}
+function courseRow(c,count,filtered){
+ const row=create('div',undefined,'course'),head=create('div'),summary=create('div',undefined,'counts');
+ head.append(action(c.title,()=>choose(c),'title'),create('small',c.code));
+ summary.append(create('strong',filtered?plural(count,'match'):plural(c.items.length,'material')),document.createTextNode(plural(c.modules.length,'module')+' · '+plural(c.files,'file')+' · '+size(c.size)));
+ row.append(head,summary,links(c));return row
+}
+function courseDetail(c){
+ const n=create('section',undefined,'courseinfo'),top=create('div',undefined,'row');
+ top.append(create('h2',c.title),action('All matching courses',()=>{active=null;view='courses';render()},'clear'));
+ n.append(top,create('p','Name at export · '+c.official+'     /     Code at export · '+c.code,'meta'),links(c));
+ if(c.modules.length){const d=create('details'),ol=create('ol');d.append(create('summary','Module order · '+c.modules.length));for(const title of c.modules)ol.append(create('li',title));d.append(ol);n.append(d)}
+ n.append(create('p',Object.entries(c.counts).map(([k,v])=>plural(v,k.toLowerCase())).join('  ·  ')||'No indexed materials. The complete exported package is available above.','meta'));
+ return n
+}
+function highlight(host,str,tokens){
+ const lower=str.toLocaleLowerCase();let offset=0;
+ for(let count=0;tokens.length&&count<60;count++){
+  let first=-1,token='';
+  for(const t of tokens){const ix=lower.indexOf(t,offset);if(ix>=0&&(first<0||ix<first)){first=ix;token=t}}
+  if(first<0)break;
+  host.append(document.createTextNode(str.slice(offset,first)),create('mark',str.slice(first,first+token.length)));offset=first+token.length
+ }
+ host.append(document.createTextNode(str.slice(offset)))
+}
+function compare(){
+ $('compare').hidden=!pair.length;$('pairs').replaceChildren();
+ for(const item of pair){
+  const n=create('section'),{c,m}=item;
+  n.append(create('span',m.kind,'tag'),create('h3',m.title),create('p',info(c,m),'meta'),create('p',m.text||'Title only in the index.','body'),action('Remove',()=>toggle(item),'clear'));
+  $('pairs').append(n)
+ }
+ if(pair.length===1)$('pairs').append(create('p','Choose a second material from any course.','meta'))
+}
+function toggle(item){
+ if(pair.includes(item))pair=pair.filter(r=>item!==r);else if(pair.length<2)pair.push(item);
+ compare();refreshButtons();if(pair.length===2)$('compare').scrollIntoView({block:'start'})
+}
+const buttons=new Map();
+function refreshButtons(){
+ for(const [item,b] of buttons){
+  const selected=pair.includes(item);b.textContent=selected?'Selected':'Compare';
+  b.setAttribute('aria-pressed',String(selected));b.disabled=pair.length===2&&!selected
+ }
+}
+function material(item,tokens){
+ const {c,m}=item,n=create('article'),top=create('div',undefined,'match');
+ top.append(create('span',m.kind,'tag'),create('span',info(c,m),'meta'));
+ if(m.text){
+  const b=action(pair.includes(item)?'Selected':'Compare',()=>toggle(item));
+  buttons.set(item,b);
+  top.append(b)
+ }
+ n.append(top);
+ if(!m.text){const title=create('h3');highlight(title,m.title,tokens);n.append(title);return n}
+ const d=create('details'),head=create('summary'),body=create('div',undefined,'body');
+ highlight(head,m.title,tokens);highlight(body,m.text,tokens);d.append(head,body);
+ const pos=Math.min(...tokens.map(t=>m.text.toLocaleLowerCase().indexOf(t)).filter(p=>p>=0));
+ if(Number.isFinite(pos)){
+  const a=Math.max(0,pos-70),b=Math.min(m.text.length,pos+150),preview=create('p',undefined,'preview');
+  highlight(preview,(a?'…':'')+m.text.slice(a,b)+(b<m.text.length?'…':''),tokens);
+  d.addEventListener('toggle',()=>{preview.hidden=d.open});n.append(d,preview)
+ }else n.append(d);
+ return n
+}
+function render(){
+ const list=$('list'),tokens=words(),kind=$('kind').value,filtered=!!(tokens.length||kind);
+ const selected=courses.filter(relevant),rows=materials.filter(({c,m})=>relevant(c)&&(!kind||kind===m.kind)&&matches([c.title,c.official,c.code,m.kind,m.title,m.module,m.text].join(' '),tokens));
+ const counts=new Map();for(const r of rows)counts.set(r.c,(counts.get(r.c)||0)+1);
+ list.replaceChildren();buttons.clear();$('more').hidden=true;compare();
+ $('courses').setAttribute('aria-pressed',String(view==='courses'));$('materials').setAttribute('aria-pressed',String(view==='materials'));
+ if(view==='courses'){
+  const shown=selected.filter(c=>!filtered||counts.has(c)||(!kind&&matches([c.title,c.official,c.code].join(' '),tokens)));
+  $('result').textContent=plural(shown.length,'course')+' · '+plural(rows.length,'material');
+  for(const t of terms){
+   const set=shown.filter(c=>c.term===t);if(!set.length)continue;
+   const group=create('section',undefined,'group'),box=create('div',undefined,'box');
+   group.append(create('h2',label(t)),box);for(const c of set)box.append(courseRow(c,counts.get(c)||0,filtered));list.append(group)
+  }
+ }else{
+  $('result').textContent=plural(rows.length,'material')+' · '+plural(counts.size,'course');
+  if(active)list.append(courseDetail(active));
+  if(rows.length){
+   const box=create('div',undefined,'box');
+   for(const row of rows.slice(0,limit))box.append(material(row,tokens));
+   list.append(box);refreshButtons();$('more').hidden=rows.length<=limit;$('more').textContent='Show '+Math.max(0,Math.min(40,rows.length-limit))+' more'
+  }
+ }
+ if(!list.childElementCount||(!rows.length&&active&&active.items.length))list.append(create('p','No matches. Try another term or reset the filters.','empty'))
+}
+$('query').addEventListener('input',()=>{view='materials';limit=40;render()});
+for(const id of ['term','subject','kind'])$(id).addEventListener('change',()=>{if(id!=='kind')active=null;else view='materials';limit=40;render()});
+$('courses').onclick=()=>{view='courses';active=null;limit=40;render()};
+$('materials').onclick=()=>{view='materials';limit=40;render()};
+$('more').onclick=()=>{limit+=40;render()};
+$('dismiss').onclick=()=>{pair=[];compare();refreshButtons()};
+$('reset').onclick=()=>{for(const id of ['query','term','subject','kind'])$(id).value='';active=null;view='courses';limit=40;pair=[];render()};
+render();
+</script>
+</body>
+</html>

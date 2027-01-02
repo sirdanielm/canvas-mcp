@@ -61,7 +61,7 @@ List the courses **you** are enrolled in, with your role in each.
 "Am I a student or a TA in BADM 350?"
 ```
 
-**Returns:** Course code, name, ID, and your role(s) per course. Reports **all** roles when you hold more than one enrollment in a course (e.g. TA and student).
+Returns each course code, displayed name, official name when different and supplied by Canvas, course ID, term, state and all your enrollment roles. Use the numeric ID to distinguish a repeated course code across terms.
 
 Use this — not [`check_enrollment`](#check_enrollment) — for any question about your own enrollment. `check_enrollment` reads the course roster, which requires roster-admin rights your token probably does not have.
 
@@ -223,6 +223,19 @@ One calendar event in full, including description and address.
 
 **Parameters:**
 - `event_id` (required): Numeric calendar event ID
+
+---
+
+#### `list_planner_items`
+Read the signed-in student's planner in local date order. Each item distinguishes
+its deadline or scheduled date from completion and submission status. Links
+appear only for safe destinations in the matching course on the caller's Canvas.
+
+The default window covers today in the Canvas profile time zone. Use `timezone`
+for an IANA override, `days` for 1 to 366 days, or `start_date` and `end_date`.
+Calendar dates include the last day. Timestamps require offsets and exclude the
+end instant. Optional `course_identifier` and `incomplete_only` narrow the list.
+Report a failed or incomplete read as unknown coverage.
 
 ---
 
@@ -1331,6 +1344,17 @@ Link a rubric to an assignment.
 #### `grade_with_rubric`
 Grade a student submission using a rubric.
 
+Both Python grading tools require an ungraded, non-excused first submission.
+Use every criterion in the assignment rubric, including zero-point scores.
+A missing or duplicate record, existing grade or later attempt requires review.
+The assignment must explicitly show that it is published, individual,
+unmoderated and non-anonymous. Missing settings stop the request. After a write,
+the tools compare the submission with the requested score and check an
+explicit overall comment. The client checks the exact comment before redaction.
+A possible duplicate in redacted history stops the write for review. If a write
+is uncertain, check Canvas before any further action. Course names and SIS
+identifiers must resolve to one numeric Canvas course before grading.
+
 Before submitting, the tool reads the assignment's rubric and grading settings.
 It submits nothing if those settings cannot be read or
 `use_rubric_for_grading` is not explicitly true. Attach the rubric with
@@ -1351,7 +1375,11 @@ assessment; check Canvas before retrying.
 ---
 
 #### `bulk_grade_submissions`
-Grade multiple submissions concurrently.
+Grade multiple submissions concurrently. Preview with `dry_run=true`. Supply exactly one of `grade` or `rubric_assessment` per submission. Earlier batches may already have been sent if a later batch stops.
+
+Percentage grades require a positive, verified assignment point total.
+For example, a request for `80%` on a ten-point assignment can return
+`8` points. The independent read must confirm the expected score.
 
 **Context use:** Process bulk operations locally without loading every item into the model's context. Actual savings depend on the workload and selected output.
 
@@ -1369,7 +1397,7 @@ Grade multiple submissions concurrently.
   }
   ```
 - `dry_run` (optional): If true, analyze but don't submit grades (default: false)
-- `max_concurrent` (optional): Maximum concurrent grading operations (default: 5)
+- `max_concurrent` (optional): Maximum concurrent grading operations. The default and upper bound are five.
 - `rate_limit_delay` (optional): Delay between batches in seconds (default: 1.0)
 
 **Example Usage - Rubric Grading:**
@@ -2183,19 +2211,18 @@ List all enrolled courses.
 ---
 
 #### `get_course_details`
-Get detailed course information including syllabus.
+Read course identity, your role, and optional section details.
 
 **Parameters:**
 - `course_identifier`: Course code or ID
+- `include_sections` (optional, default `false`) requests a fresh summary for a teacher. It includes section IDs, names, reported cross-list origins and available aggregate counts. The summary flags repeated IDs and repeated names separately. No roster is requested.
 
 **Example:**
 ```
-"Show me the syllabus for BADM 350"
-"What's the course description for my Marketing class?"
+"Which sections are cross-listed into this course?"
 ```
 
-> Note: `get_course_details` and `get_course_content_overview` return only a short
-> syllabus preview. For the **complete** syllabus body, use `get_syllabus` below.
+Matching section names or counts cannot establish identical membership. For full syllabus text use `get_syllabus`.
 
 ---
 
@@ -3184,6 +3211,21 @@ See [the foundation contract](../docs/draft-content-foundation.md) for required
 creation metadata, replay holds, independent readback and unsupported operations.
 
 
+## Separate unpublished quiz profile
+
+The local educator [quiz profile](../docs/quiz-authoring-profile.md) accepts a
+teacher-pinned draft source and a single course. It never registers general
+course editing, publication, student attempts or score delivery.
+
+| Tool | Inputs | Effect |
+| --- | --- | --- |
+| `inspect_quiz_drafts` | `course_id`, `unit`, `part` (default `review`) | Read inventory, preview a stage or verify saved bank and quiz configuration |
+| `create_unpublished_quiz_set` | `course_id`, `unit`, `part`, `preview_sha256` | Stage a selective package or import the matching resources |
+| `inspect_quiz_export` | `course_id` | Preview a private selective export or download an already accepted package |
+| `create_quiz_verification_export` | `course_id`, `preview_sha256` | Request one selective, notification-free export for verification |
+
+The two write tools require separate opt-ins. Neither is enabled by default.
+
 ## Separate scoped module authoring profile
 
 `--module-authoring-only` registers local `module_authoring_status`, exact
@@ -3192,3 +3234,76 @@ creation metadata, replay holds, independent readback and unsupported operations
 `confirm_module_publication` support only container publication with no draft
 children, behind a distinct client approval prompt and operator allowlist.
 No generic writer is exposed. See [the profile contract](../docs/module-authoring-profile.md).
+
+## Optional Kaltura Media Gallery
+
+Read course recordings and their existing captions through a Canvas LTI 1.3
+Media Gallery launch. Both tools are off by default. Enabling them adds them to general
+student, educator and combined profiles. The separate authoring, gradebook
+and writer profiles remain unchanged. The Canvas bearer token is used only by the existing Canvas API client.
+The KAF web session and playback KS are temporary, per-call and kept in memory.
+No Kaltura password, admin secret or browser cookie export is needed.
+
+An authorized installation can use the following example settings.
+
+```dotenv
+KALTURA_ENABLED=true
+KALTURA_KAF_URL=https://media.example.edu
+KALTURA_EXTERNAL_TOOL_ID=12345
+# Default caption-delivery origin; override for a supported regional deployment:
+KALTURA_CAPTION_BASE_URL=https://cfvod.kaltura.com
+```
+
+The origin and tool ID must come from your institution's actual Canvas Kaltura
+installation. Tool IDs are not portable across institutions. KAF and caption
+origin settings accept HTTPS origins without credentials, paths or queries.
+This adapter supports HTTPS on the standard port. It checks redirect targets
+before sending requests and refuses cross-origin POST replay. The caption API
+host extracted from the player must belong to `kaltura.com`; self-hosted Kaltura
+API domains and LTI 1.1 launches are not supported.
+
+### `list_course_media`
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `course_identifier` | required | Course code or numeric Canvas course ID |
+| `external_tool_id` | configured ID | Override `KALTURA_EXTERNAL_TOOL_ID` for this call |
+| `max_entries` | `100` | Maximum recordings, from 1 to 500 |
+
+Returns JSON with `courseId`, `externalToolId`, `galleryId`, `count`,
+`totalCount`, `truncated` and `entries` (entry ID, fenced title and duration).
+`truncated` is true when more recordings exist or completeness is unknown.
+
+### `get_media_transcript`
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `course_identifier` | required | Course code or numeric Canvas course ID |
+| `entry_id` | required | Entry ID from `list_course_media` |
+| `external_tool_id` | configured ID | Override `KALTURA_EXTERNAL_TOOL_ID` for this call |
+| `language_code` | `en` | Preferred caption language |
+| `include_timestamps` | `false` | Return WebVTT instead of plain text |
+
+The recording must appear within the first 500 items of the launched
+gallery. The final media URL must match both the gallery and recording.
+The gallery duration determines how many caption windows to read. Without
+a usable duration, the reader requires a finished caption playlist. A valid
+silent window counts toward coverage. A failed download, malformed window
+or repeated caption window stops the direct read. The HTTP client
+keeps signed media URLs and response headers out of its request logs.
+
+Returns entry/gallery/track metadata and a fenced transcript. If the preferred
+language is unavailable, chooses the default or another available track and
+reports its language. Errors cover missing captions, denied access, unsupported
+launch pages and network failures. Secrets and remote error bodies are not
+included. Each call has a 120-second operation timeout. HTTP responses and the
+combined segmented transcript are capped at 8 MiB, a playlist at 100 segments, and caption-track discovery at 500 tracks.
+
+This reads existing caption tracks. It does not create captions, transcribe
+uncaptioned audio, upload media or change course content. KAF HTML/player formats
+vary and may change independently of Canvas. The initial implementation comes
+from a UCSD-specific fork. Automated tests use synthetic institutions. Portability
+to a second real institution remains unverified. Instructor names and personal
+information spoken in a recording remain in its transcript. The Canvas JSON
+anonymizer does not process external Kaltura text. All media text is fenced as
+untrusted content at the MCP output boundary.

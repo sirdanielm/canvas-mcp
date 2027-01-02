@@ -17,6 +17,8 @@ Generate a comprehensive weekly plan for a student, showing all upcoming assignm
 
 ### 1. Get Upcoming Assignments
 
+Use `list_planner_items` when available to include scheduled pages, discussions and personal notes. Keep assignment deadlines distinct from other to-dos. Match the requested local dates and report any gaps in coverage.
+
 Use the course/time scope already supplied; default to all enrolled courses and the next seven days for an unspecified weekly plan. Call `get_my_upcoming_assignments` with the matching `days` value. Independent read-only checks can run in parallel; report unavailable data while completing the rest rather than stopping the plan.
 
 **Data to collect per assignment:**

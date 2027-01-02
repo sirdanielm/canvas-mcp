@@ -7,7 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- Clarify the [current engineering responsibilities](docs/goals-and-status.md#priorities):
+  source and attempt custody, protected delivery, and transaction-backed
+  Evidence Store/Atlas projection.
+
+### Changed
+
+- Require [local qualification](docs/local-gradebook-release-gate.md) before
+  the gradebook installer CLI changes a connection. Check the clean target
+  checkout, independent review reference, and complete offline test report.
+  Support configurations with no existing MCP servers. Record a rejected
+  custom binding before any write and distinguish it from a write that needs
+  verification. Log configuration readback separately from runtime adoption.
+  [#128](https://github.com/sirdanielm/canvas-mcp/pull/128) leaves hosted
+  checks, installation authority and publication permissions unchanged.
+
+### Added
+
+- Read the current student's planner by local date with `list_planner_items`.
+  Include course to-dos, deadlines and personal notes. Report incomplete
+  reads and show only safe links to the matching Canvas course.
+- Add optional Kaltura gallery and caption reads, off by default. Provide
+  the upstream `canvas-mcp` command alongside `canvas-mcp-server` on installation.
+- Update the pinned Docker image, Node types and existing action revisions.
+  Clarify which hosted setup examples are historical.
+
 ### Fixed
+
+- Resolve course context codes to numeric Canvas IDs. Distinguish unknown
+  publication status, missing work and excusals. Report unchecked courses.
+- Check every target before general Python bulk and rubric grading. Hold
+  existing grades, later attempts and partial evidence for teacher review.
+  Report held positions together without disclosing names or grades.
+  [Integration decisions](docs/repository-maintenance.md#upstream-integration).
+
+- Keep the configured source lane and delivery policy on both the LocalGrAss
+  EDIT selection and its record. This preserves score-only handling for
+  formative work. Unit 1 owner results still require the summative lane.
+- Load the optional Unit 2 catalog helpers from individually pinned module
+  bytes during cached replay. Missing or changed dependencies stop replay.
+  A successful preview still requires assignment review.
 
 - Follow case-insensitive and multi-relation Canvas pagination links during
   gradebook reads. Stop on ambiguous, malformed or repeated continuations.
@@ -46,6 +87,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Import [upstream local-export protection (PR 648)](https://github.com/vishalsachdev/canvas-mcp/pull/648):
+  on macOS/Linux peer-review reports and datasets and the student anonymization
+  map are saved through a new mode-0600 text file and atomic replacement. Refuse
+  symlink and non-writable or non-regular destinations; a failed save retains the
+  previous file, and a new anonymization-map directory is mode 0700. Markdown/CSV
+  report save failures are explicit. Inherited ACLs are not changed; Windows
+  retains the existing in-place file behavior with symlink refusal only. No
+  change to HTTP-local-export rejection, write authority, or installed runtime.
+
 - Raised the dependency floors and lock to `dnspython 2.9.2` for
   [CVE-2026-128089](https://github.com/rthalley/dnspython/security/advisories/GHSA-vvf4-9x63-8xvv)
   and `opentelemetry-api 1.45.2` for
@@ -62,6 +112,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### SDM fork maintenance
 
+- Clarified the [paused Canvas work orders](CANVAS-MCP-WORK-ORDER.md) and
+  [handoff responsibilities](docs/goals-and-status.md#paused-work-orders).
+  The proposed GrAss 3.0 checks cover evidence custody, teacher protections
+  and interrupted delivery. Historical queue entries do not restart work.
 - [Two-course readback](docs/formative-cycle-readback.md) verifies existing
   gradebook and archive evidence. Each attachment must match its SHA-256 and
   any supplied provider checksums. A mismatch holds the affected component.

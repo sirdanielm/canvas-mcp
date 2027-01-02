@@ -11,6 +11,7 @@ not establish current service liveness or publication authority.
 | --- | --- |
 | Human setup, operation and recovery without ChatGPT | [Operator manual](../OPERATOR-MANUAL.md) |
 | Current aims, intake methods and next owner action | [Goals and methods](goals-and-status.md), [current agenda](goals-and-status.md#next-work-and-ownership) |
+| Paused upstream integration and educator tool plan | [Canvas MCP work orders](../CANVAS-MCP-WORK-ORDER.md) |
 | Main MCP connection and tools | [README](../README.md), [installation](installation.md), [tool reference](../tools/README.md) |
 | Agent and developer rules | [AGENTS.md](../AGENTS.md), [CLAUDE.md](../CLAUDE.md) |
 | Agent tool usage and catalog | [Tool usage](agent-usage.md), [main tool manifest](../tools/TOOL_MANIFEST.json) |

@@ -15,7 +15,7 @@ with separately enabled educator and student actions. This is the SDM fork of
 [Vishal Sachdev's Canvas MCP](https://github.com/vishalsachdev/canvas-mcp).
 Available tools depend on Canvas permissions, role, operator allowlists and feature
 flags. The main MCP server, local gradebook worker and course mirror are separate
-interfaces. The main-server source defines **up to 129 tools** and
+interfaces. The main-server source defines **up to 132 tools** and
 **8 agent skills**; operator and feature gates determine actual availability.
 
 Version 1.19.0 defaults standard stdio and HTTP connections to read-only.
@@ -24,6 +24,10 @@ a connection to this source; see [enable specific write tools](#enable-specific-
 Existing installed services keep their loaded source until separately updated.
 
 ## Choose the workflow
+
+For a mixed question bank and a draft New Quiz with random draws, use the
+[local quiz authoring profile](docs/quiz-authoring-profile.md). It uses the
+teacher's Python connection and has no publication tool.
 
 For a gradebook update, refresh Core GET and Adv GET in the central workbook
 and verify the finalized receipt. A private library capture does not update
@@ -45,15 +49,16 @@ independent lane.
 
 Read [goals and status](docs/goals-and-status.md) for the agenda, dated source
 milestones and actual capability limits. A source merge does not identify or
-upgrade the running MCP service. LocalGrAss owns shared review tools; Canvas
-owns observations, GET/EDIT integrity and installed Canvas bindings.
+upgrade the running MCP service. Canvas MCP is the shared Canvas connection
+for GrAss, GAL and other clients. See [ownership and data contracts](docs/grass-workflow-integration.md)
+for intake, gradebook snapshots and teacher review.
 
 | Task | Start here |
 | --- | --- |
 | Read Canvas or use enabled MCP tools | [Installation](docs/installation.md), [tool guide](tools/README.md) |
 | Send or verify one Canvas score or comment | [Individual scores and feedback](OPERATOR-MANUAL.md#individual-canvas-scores-and-feedback) |
 | Apply approved full credit for a paper checklist with a posted zero and no Canvas attempt | [Manual paper-credit reconciliation](docs/sdm-gradebook-workflow.md#manual-paper-credit-reconciliation) |
-| Download new or changed submission files | [Private submission archive](OPERATOR-MANUAL.md#download-submission-files) |
+| Check submission file availability and retention | [Private submission archive](OPERATOR-MANUAL.md#download-submission-files) |
 | Refresh/compare gradebook GET and EDIT | [Gradebook workflow](docs/sdm-gradebook-workflow.md), [worker](docs/sdm-gradebook-worker.md) |
 | Inspect gradebook snapshots, comparisons and historical status without writer controls | [Read-only gradebook connection](docs/gradebook-read-only-profile.md) |
 | Archive and inspect course content | [GET-only course mirror](docs/course-mirror.md) |
@@ -119,8 +124,8 @@ and installation contracts.
 <a id="available-tools"></a>
 <a id="for-ai-agents"></a>
 
-The main server provides **up to 129 tools**. Its default all-role profile
-registers fewer, and optional feature-gated tools can raise the total to 129;
+The main server provides **up to 132 tools**. Its default all-role profile
+registers fewer, and optional feature-gated tools can raise the total to 132;
 operator write restrictions can reduce availability. Students can inspect their
 own work; educators can inspect course work and use explicitly enabled
 grading/content tools. Learning-design tools cover course
@@ -129,10 +134,14 @@ contracts and [AGENTS.md](AGENTS.md) for agent rules. The
 [machine manifest](tools/TOOL_MANIFEST.json) describes the main server, excluding
 the separate gradebook server.
 
+The [Kaltura gallery and caption tools](tools/README.md#optional-kaltura-media-gallery)
+are off by default. External transcripts may contain names or other private
+information. Review access and handling requirements before enabling them.
+
 `search_canvas_tools` discovers registered MCP tools and TypeScript operations.
 Its schema version 2 response separates `mcp_tools` from `code_execution_api`.
 An absent write tool is an operator boundary; confirmation tokens bind requests
-and do not establish human approval. Current source includes student calendar,
+and do not establish human approval. Current source includes student planner reads through `list_planner_items`, calendar,
 group, quiz-awareness and grade-scenario reads, guarded content edits and
 separately gated course-group creation. Quiz-taking remains unavailable. See the
 tool guide for each permission and preview contract.
