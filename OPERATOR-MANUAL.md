@@ -369,18 +369,28 @@ Back up private configuration, immutable snapshots/plans/receipts, original expo
 
 ### Download submission files
 
-On the configured Mac, use the installed private library for Chemistry
-submission attachments. For an existing download, resolve the exact course,
-assignment and attempt in the accepted capture and verify the saved bytes.
-For a fresh capture of the two registered courses, use the archive owner's
+**Check retention first.** The managed attachment cache is under a no-download
+hold. Use the private library for metadata and the existing accepted receipt.
+For retained work, match the course, assignment, student, attempt and file
+version, then verify the saved bytes. If the bytes were retired, preserve
+their provenance and report them unavailable. Do not refill the cache,
+remove its guard or switch to a different downloader.
+
+The private launcher can return `RETENTION_HELD_NO_FETCH` with exit 75 before
+starting any capture. Leave it held. The same exit code can also indicate a
+busy owner, so inspect the reported reason before considering a retry. Neither
+case authorizes a gradebook change. Native gradebook GET is independent.
+
+The following capture procedure applies only to a separately authorized
+installation whose retention policy permits downloads. Use the archive owner's
 `local_gradebooks/canvas_archive/tools/refresh-and-index.command`. Supply
 `--expected-baseline CAPTURE_ID:SHA256` using the directory name in
 `LATEST.txt` and the SHA-256 of the **pointer file's exact bytes**. The
 owner checks both under its lock, downloads changed versions, reuses matching
 originals, and verifies the capture before advancing the pointer. Record the
-request and baseline privately before starting. Exit 75 means another archive
-owner holds the lock. Inspect the active run or a newly accepted capture
-before retrying. After completion, read back the accepted pointer and run
+request and baseline privately before starting. For a confirmed lock conflict,
+inspect the active run or a newly accepted capture before retrying. After
+completion, read back the accepted pointer and run
 `--verify-existing ABSOLUTE_CAPTURE_PATH` through the same command. It hashes
 individual files and checks archived ZIP member identity and size. Keep
 downloaded work and private paths local.

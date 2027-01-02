@@ -28,8 +28,9 @@ current direction sets priorities. Reuse valid saved results and record genuine 
 Make the retained private Canvas library the known discovery point for new
 formative scans and electronic test submissions. Join curriculum metadata on
 verified `course_id + assignment_id`; keep course assets, submission evidence,
-gradebook exports and generated previews distinct. Preserve originals, capture
-history and recorded hashes while reusing unchanged attachment versions. A
+gradebook exports and generated previews distinct. Preserve retained originals,
+capture history and recorded hashes. Respect the [attachment retention
+hold](../OPERATOR-MANUAL.md#download-submission-files) when bytes are absent. A
 newer partial capture must not replace the last capture accepted as complete
 within its recorded Canvas scope.
 
