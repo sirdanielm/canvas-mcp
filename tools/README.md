@@ -3211,6 +3211,21 @@ See [the foundation contract](../docs/draft-content-foundation.md) for required
 creation metadata, replay holds, independent readback and unsupported operations.
 
 
+## Separate unpublished quiz profile
+
+The local educator [quiz profile](../docs/quiz-authoring-profile.md) accepts a
+teacher-pinned draft source and a single course. It never registers general
+course editing, publication, student attempts or score delivery.
+
+| Tool | Inputs | Effect |
+| --- | --- | --- |
+| `inspect_quiz_drafts` | `course_id`, `unit`, `part` (default `review`) | Read inventory, preview a stage or verify saved bank and quiz configuration |
+| `create_unpublished_quiz_set` | `course_id`, `unit`, `part`, `preview_sha256` | Stage a selective package or import the matching resources |
+| `inspect_quiz_export` | `course_id` | Preview a private selective export or download an already accepted package |
+| `create_quiz_verification_export` | `course_id`, `preview_sha256` | Request one selective, notification-free export for verification |
+
+The two write tools require separate opt-ins. Neither is enabled by default.
+
 ## Separate scoped module authoring profile
 
 `--module-authoring-only` registers local `module_authoring_status`, exact

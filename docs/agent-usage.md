@@ -698,6 +698,21 @@ Keep exact grade pushes and any Published-status changes behind their separate
 user gates. See [the full contract](draft-content-foundation.md).
 
 
+## Unpublished quiz authoring
+
+Use the [dedicated local quiz server](quiz-authoring-profile.md). Confirm the
+teacher, course and reviewed source. Call `inspect_quiz_drafts` for the exact
+unit and part (`common` or `review`). Use an authorized
+`create_unpublished_quiz_set` call only with that phase's fresh digest.
+Inspect again after staging, then select only the verified import. Recheck
+pending jobs by reading. Stop on mismatches and never resend uncertain writes.
+Count the draft as verified only after checking both unpublished flags and
+both active bank sample counts. This workflow does not start student attempts.
+
+For independent content inspection use `inspect_quiz_export`, followed by a
+separately enabled `create_quiz_verification_export` and a fresh read of
+`inspect_quiz_export`. Validate the downloaded contents against the source.
+
 ## Scoped module authoring
 
 The separate `--module-authoring-only` profile supports exact draft item inserts
