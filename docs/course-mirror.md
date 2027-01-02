@@ -1,5 +1,9 @@
 # Local course mirror
 
+For native Canvas packages, private semester labels and official name or code
+previews, use the separate [course history operator](course-history.md).
+Its explicit action flags have no effect on this read-only mirror.
+
 The local mirror supports content GETs, deterministic offline QC/comparisons, link
 inventory, and local description proposals. It has no apply, push, publish, delete,
 grading, or messaging command. The existing authoring and gradebook services are

@@ -8,9 +8,16 @@ status; this page owns cross-repository responsibilities. Procedures stay in the
 
 ## Ownership
 
+Use Canvas MCP as the shared adapter for Canvas intake, roster and assignment
+metadata, submission provenance and gradebook access. Keep scoring rules,
+feedback generation and review decisions with the consuming workflow and the
+teacher. A client that needs another observation should reuse the adapter
+without creating a second grade writer.
+
 | Owner | Responsibility |
 | --- | --- |
 | Canvas MCP | Authoritative observations, retained Canvas captures and accepted-capture promotion, permanent PIN source, exact identity/attempt and grading-route targeting, protected GET/EDIT integrity, separately authorized score/comment transport and readback |
+| GrAssLite (GAL) | Private local evidence, gradebook projections and review, with source and term bindings preserved |
 | sdmGrAss | Canvas assignment sheet graders, fleet lifecycle and optional Sheet enrichment for the Canvas sweep |
 | GrAss | Standalone non-Canvas Sheet intake, evidence, scoring, feedback and canonical proposal and feedback exports |
 | LocalGrAss | Local intake and optical tools, aggregate retained-submission lookup, source-bound review drafts, immutable revisions, private QC and authenticated final decisions |
@@ -21,6 +28,26 @@ LocalGrAss owns the canonical
 A repository's source acceptance does not establish another owner's installation,
 academic admission or destination delivery. Follow current case and source
 qualification rather than treating the architecture as activation authority.
+
+## Gradebook handoff
+
+- Bind each term independently. Verify the Canvas origin, native term and
+  course IDs, exact sections and active memberships before accepting a new
+  roster. Keep unpublished assignment metadata separate from observed grade
+  cells. A draft inventory cannot qualify a live gradebook. Never substitute a
+  previous term's connector or infer a binding from a display name.
+- For an existing Canvas CSV projection, keep the snapshot, student, assignment
+  and grade records linked to the same native GET and capture time. Verify the
+  file, ordered rows and reconstructed native snapshot against the protected
+  receipt. Preserve missing cells, zeros, flags and provider boundaries.
+  Store current CSVs and compact receipts in private GrAss storage.
+- Read historical refreshes through the [native store](GAL-REFRESH-ARCHIVE.md).
+  Preserve its binding, index and pinned objects. Replay does not update the
+  capture time or qualify a current roster.
+- GET preserves EDIT and its baseline. Review against current evidence.
+  Require explicit approval for the exact EDIT changes and verify them
+  independently. Canvas publication has its own target and approval checks.
+  A CSV is never a posting fallback.
 
 ## Retained Canvas submission library
 
@@ -33,11 +60,15 @@ That guide owns the CLI, private registration and optional Desktop shortcut.
 explicit expectation. Titles alone cannot select an assignment.
 
 Canvas owns the retained bytes, capture verification and accepted pointer.
-Its installed archive workflow rescans current Canvas metadata/history, reuses
-verified unchanged versions, retains partial runs and admits a capture only
-after QC, library indexing and intake-receipt verification. Locate that
-workflow through the operator's private registration and runbook; a fresh
-source clone does not install it. The separate
+Honor the [attachment retention hold](../OPERATOR-MANUAL.md#download-submission-files).
+A historical hash can identify retired evidence but cannot supply its bytes.
+Report a hold when a review needs those bytes. Do not redownload them.
+
+Where downloads are separately allowed, the archive scans metadata and
+history, reuses verified unchanged versions, retains partial runs and admits
+a capture only after QC, library indexing and intake-receipt verification.
+Locate that workflow through the operator's private registration and runbook.
+A fresh source clone does not install it. The separate
 [content-mirror CLI](course-mirror.md) and
 [gradebook refresh](sdm-gradebook-workflow.md) have different scopes.
 Curriculum catalogs retain their capture provenance; accepting a later capture

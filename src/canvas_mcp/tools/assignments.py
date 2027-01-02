@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime
+import math
 from html.parser import HTMLParser
 from statistics import StatisticsError, mean, median, stdev
 from typing import Any
@@ -9,9 +10,20 @@ from typing import Any
 from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-from ..core.cache import get_course_code, get_course_id
+from ..core.anonymization import scrub_free_text
+from ..core.cache import get_course_code, get_course_id, resolve_numeric_course_id
 from ..core.client import fetch_all_paginated_results, make_canvas_request
 from ..core.dates import format_date, parse_date
+from ..core.existing_grades import (
+    MAX_GRADE_CONCURRENCY,
+    STUDENTS_PER_READ,
+    UNCONFIRMED_GRADE,
+    grade_preflight,
+    grade_readback,
+    supported_assignment,
+    valid_grade,
+    valid_points,
+)
 from ..core.guarded_edit import BodyGuard, run_guarded_write, validate_guard
 from ..core.raw_dates import assignment_raw_dates, render_raw_dates
 from ..core.tool_results import FULL_CONTENT_TOOL_META
@@ -33,6 +45,7 @@ from .rubrics import (
     RUBRIC_GRADE_UNCONFIRMED,
     build_rubric_assessment_form_data,
     rubric_grade_is_confirmed,
+    rubric_points,
 )
 
 _DELETE_ASSIGNMENT_GUARD = ConfirmationGuard(nothing_done="Nothing was deleted.")
@@ -1346,6 +1359,8 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
         """Grade multiple submissions efficiently with concurrent processing.
 
         Supports both rubric-based and simple point-based grading in batches.
+        Requires a verified ungraded, non-excused first submission for every
+        target. Existing scores and later attempts require teacher review.
 
         Args:
             course_identifier: Course code or Canvas ID
@@ -1358,12 +1373,11 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
                 un-sent. Never generate a comment that merely restates the grade
                 or narrates that grading happened.
             dry_run: If True, validate without submitting (default: False)
-            max_concurrent: Max concurrent grading operations (default: 5)
+            max_concurrent: Concurrent grading limit (default and maximum 5)
             rate_limit_delay: Delay between batches in seconds (default: 1.0)
         """
         if id_error := numeric_id_error(assignment_id=assignment_id):
             return id_error
-        course_id = await get_course_id(course_identifier)
         assignment_id_str = str(assignment_id)
 
         # Validate that we have grades to process
@@ -1378,22 +1392,61 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
                 f"got {bad_user!r}. No grades were submitted."
             )
 
+        if max_concurrent < 1 or not math.isfinite(rate_limit_delay) or rate_limit_delay < 0:
+            return "Error: Invalid concurrency or rate limit delay. No grades were submitted."
+        max_concurrent = min(max_concurrent, MAX_GRADE_CONCURRENCY)
+
+        # Validate the entire request before any sibling can write.
+        comments: dict[str, str] = {}
+        for uid, info in grades.items():
+            if (
+                not isinstance(info, dict)
+                or ("grade" in info) == ("rubric_assessment" in info)
+                or ("grade" in info and not valid_grade(info["grade"]))
+                or ("rubric_assessment" in info and not isinstance(info["rubric_assessment"], dict))
+                or (info.get("comment") is not None and not isinstance(info["comment"], str))
+            ):
+                return "Error: Invalid or ambiguous grading data. No grades were submitted."
+            if info.get("comment"):
+                comments[uid.lstrip("0")] = info["comment"]
+            texts = [info.get("comment") or "", str(info.get("grade", ""))]
+            for criterion in (info.get("rubric_assessment") or {}).values():
+                if isinstance(criterion, dict):
+                    texts.append(str(criterion.get("comments") or ""))
+            if any(contains_fence_markers(text) for text in texts):
+                return FENCE_LEAK_ERROR
+
+        # Bind preflight, dispatch and readback to one numeric Canvas course.
+        course_id, course_error = await resolve_numeric_course_id(course_identifier)
+        if course_error or course_id is None or not course_id.lstrip("0"):
+            return f"Error: {course_error or 'Could not resolve course.'} No grades were submitted."
+
         # Check if rubric is configured for grading (if using rubric assessments)
         has_rubric_grades = any(
             "rubric_assessment" in grade_info
             for grade_info in grades.values()
         )
 
-        if has_rubric_grades:
+        has_percentage = any(str(item.get("grade", "")).strip().endswith("%") for item in grades.values())
+        points_possible: float | None = None
+        assignment_check: dict[str, Any] = {}
+        if has_rubric_grades or has_percentage:
             assignment_check = await make_canvas_request(
                 "get",
                 f"/courses/{course_id}/assignments/{assignment_id_str}",
                 params={"include[]": ["rubric", "rubric_settings"]}
             )
 
-            if "error" in assignment_check:
-                return "Error: Could not verify rubric grading settings; no assessments were submitted."
+            if not supported_assignment(assignment_check, course_id, assignment_id_str):
+                return "Error: Could not verify assignment grading settings. No grades were submitted."
 
+            if has_percentage:
+                available = assignment_check.get("points_possible")
+                if not valid_points(available) or not available:
+                    return "Error: Could not verify positive assignment points. No grades were submitted."
+                points_possible = available
+
+        if has_rubric_grades:
             use_rubric_for_grading = assignment_check.get("use_rubric_for_grading") is True
             if not use_rubric_for_grading:
                 return (
@@ -1405,6 +1458,13 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
                     "2. Use associate_rubric with use_for_grading=True\n"
                     "3. Re-run dry_run=True after correcting the configuration\n"
                 )
+
+            if any(
+                "rubric_assessment" in item
+                and rubric_points(assignment_check, item["rubric_assessment"]) is None
+                for item in grades.values()
+            ):
+                return "Error: Review the complete rubric and points. No grades were submitted."
 
         # Statistics tracking
         stats = {
@@ -1419,22 +1479,6 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
         ) -> dict[str, Any]:
             """Grade a single submission."""
             try:
-                # Backstop for issue 239: a comment lifted from fenced read
-                # output would publish our provenance markers into the
-                # student-visible gradebook. Refuse before any write (and
-                # before the dry-run echoes it). Covers the overall comment AND
-                # every per-criterion comment in the rubric assessment.
-                _texts = [grade_info.get("comment") or ""]
-                for _crit in (grade_info.get("rubric_assessment") or {}).values():
-                    if isinstance(_crit, dict):
-                        _texts.append(str(_crit.get("comments") or ""))
-                if any(contains_fence_markers(t) for t in _texts):
-                    return {
-                        "status": "failed",
-                        "user_id": user_id,
-                        "error": FENCE_LEAK_ERROR,
-                    }
-
                 if dry_run:
                     # In dry run mode, just validate the data.
                     # The preview MUST name any comment: it is student-visible,
@@ -1442,14 +1486,11 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
                     # first (as the bulk-grading skill instructs) would
                     # otherwise get no warning that one is about to post (#235).
                     comment_note = (
-                        f" AND post this student-visible comment: {grade_info['comment']!r}"
+                        f" AND post this student-visible comment: {scrub_free_text(grade_info['comment'])!r}"
                         if grade_info.get("comment") else ""
                     )
                     if "rubric_assessment" in grade_info:
-                        total_points = sum(
-                            criterion.get("points", 0)
-                            for criterion in grade_info["rubric_assessment"].values()
-                        )
+                        total_points = rubric_points(assignment_check, grade_info["rubric_assessment"])
                         return {
                             "status": "success",
                             "user_id": user_id,
@@ -1459,7 +1500,7 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
                         return {
                             "status": "success",
                             "user_id": user_id,
-                            "message": f"DRY RUN: Would grade with {grade_info['grade']} points{comment_note}"
+                            "message": f"DRY RUN: Would post grade {grade_info['grade']}{comment_note}"
                         }
                     else:
                         return {
@@ -1498,15 +1539,16 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
                     "put",
                     f"/courses/{course_id}/assignments/{assignment_id_str}/submissions/{user_id}",
                     data=form_data,
-                    use_form_data=True
+                    use_form_data=True, retry_rate_limits=False,
                 )
 
-                if "error" in response:
-                    return {
-                        "status": "failed",
-                        "user_id": user_id,
-                        "error": response["error"]
-                    }
+                if (
+                    not isinstance(response, dict) or "error" in response
+                    or ("grade" in grade_info and (
+                        not valid_grade(response.get("grade")) or not valid_points(response.get("score"))
+                    ))
+                ):
+                    return {"status": "failed", "user_id": user_id, "error": UNCONFIRMED_GRADE}
 
                 if grade_info.get("rubric_assessment") and not rubric_grade_is_confirmed(
                     assignment_check, grade_info["rubric_assessment"], response
@@ -1517,18 +1559,15 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
                         "error": RUBRIC_GRADE_UNCONFIRMED,
                     }
 
-                return {
-                    "status": "success",
-                    "user_id": user_id,
-                    "grade": response.get("grade", "N/A")
-                }
+                if not await grade_readback(
+                    make_canvas_request, course_id, assignment_id_str, user_id, response, grade_info.get("comment"),
+                    requested_grade=grade_info.get("grade"), points_possible=points_possible,
+                ):
+                    return {"status": "failed", "user_id": user_id, "error": UNCONFIRMED_GRADE}
+                return {"status": "success", "user_id": user_id, "grade": response["grade"]}
 
-            except Exception as e:
-                return {
-                    "status": "failed",
-                    "user_id": user_id,
-                    "error": str(e)
-                }
+            except Exception:
+                return {"status": "failed", "user_id": user_id, "error": UNCONFIRMED_GRADE}
 
         # Process in batches
         user_ids = list(grades.keys())
@@ -1543,11 +1582,29 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
         result_lines.append(f"Concurrent processing: {max_concurrent} per batch")
         result_lines.append(f"Total batches: {total_batches}\n")
 
+        if reason := await grade_preflight(
+            course_id, assignment_id_str, user_ids, comments, points_possible=points_possible,
+        ):
+            return f"Error: {reason} No grades were submitted."
+
         for i in range(0, len(user_ids), max_concurrent):
             batch = user_ids[i:i + max_concurrent]
             batch_num = (i // max_concurrent) + 1
 
             result_lines.append(f"Processing batch {batch_num}/{total_batches} ({len(batch)} submissions)...")
+
+            # A rate-limit pause and earlier sends can make the first read stale.
+            if not dry_run and (i or len(user_ids) > STUDENTS_PER_READ):
+                if reason := await grade_preflight(
+                    course_id, assignment_id_str, batch, comments, points_possible=points_possible,
+                    position_offset=i,
+                ):
+                    # Report progress without echoing earlier users or the course.
+                    return (
+                        f"Error: Stopped before batch {batch_num}. {reason} "
+                        f"Verified {i} earlier request{'s' if i != 1 else ''}. "
+                        "Reconcile earlier batches in Canvas before any further action."
+                    )
 
             # Process batch concurrently
             tasks = [
@@ -1575,6 +1632,9 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
                     })
                     result_lines.append(f"  ✗ User {result['user_id']}: {result['error']}")
 
+            if stats["failed"] and not dry_run:
+                result_lines.append("Stopped. Reconcile the attempted batch in Canvas. Do not replay.")
+                break
             # Rate limit between batches (except after last batch)
             if i + max_concurrent < len(user_ids):
                 result_lines.append(f"  Waiting {rate_limit_delay}s before next batch...\n")
@@ -1582,7 +1642,10 @@ def register_educator_assignment_tools(mcp: FastMCP) -> None:
 
         # Summary
         result_lines.append(f"\n{'=' * 60}")
-        result_lines.append(f"Bulk Grading {'(DRY RUN) ' if dry_run else ''}Complete!")
+        if stats["failed"]:
+            result_lines.insert(0, "Error: Bulk grading incomplete.")
+        else:
+            result_lines.append(f"Bulk Grading {'(DRY RUN) ' if dry_run else ''}Complete!")
         result_lines.append(f"{'=' * 60}")
         result_lines.append(f"Total:   {stats['total']}")
         result_lines.append(f"Graded:  {stats['graded']}")

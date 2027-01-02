@@ -6,6 +6,7 @@ import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from copy import deepcopy
+from dataclasses import dataclass, field
 from typing import Any, Final, Literal, cast
 from urllib.parse import urlencode
 
@@ -14,6 +15,7 @@ import httpx
 from .anonymization import anonymize_response_data, scrub_identity
 from .credentials import get_request_credentials, is_http_request_active
 from .logging import log_debug, log_error, log_warning, sanitize_url
+from .pagination import PaginationError, pagination_links
 from .write_outcome import NO_WRITE_STATUSES, RequestFailure, WriteOutcome
 
 # Rate limit retry configuration
@@ -491,6 +493,25 @@ async def canvas_file_download_client() -> AsyncIterator[httpx.AsyncClient]:
             yield client
 
 
+@dataclass(slots=True)
+class SubmissionCommentCheck:
+    """Keep exact feedback comparison inside the client, before redaction."""
+
+    expected: str = field(repr=False)
+    verified: bool = field(default=False, init=False)
+
+
+def _matches_one_comment(payload: Any, expected: str) -> bool:
+    if not isinstance(payload, dict) or "error" in payload:
+        return False
+    comments = payload.get("submission_comments")
+    if not isinstance(comments, list) or not all(
+        isinstance(entry, dict) and isinstance(entry.get("comment"), str) for entry in comments
+    ):
+        return False
+    return sum(1 for entry in comments if entry["comment"] == expected) == 1
+
+
 async def make_canvas_request(
     method: str,
     endpoint: str,
@@ -502,6 +523,8 @@ async def make_canvas_request(
     api_root: Literal["rest", "quiz", "graphql"] = API_ROOT_REST,
     _pagination: dict[str, str | None] | None = None,
     retry_rate_limits: bool = True,
+    *,
+    _comment_check: SubmissionCommentCheck | None = None,
 ) -> Any:
     """Make a request to the Canvas API with proper error handling.
 
@@ -530,6 +553,14 @@ async def make_canvas_request(
     # Ensure the endpoint starts with a slash
     if not endpoint.startswith('/'):
         endpoint = f"/{endpoint}"
+
+    if _comment_check is not None:
+        _comment_check.verified = False
+        if (
+            method.lower() != "get" or api_root != API_ROOT_REST or skip_anonymization
+            or not re.fullmatch(r"/courses/[0-9]+/assignments/[0-9]+/submissions/[0-9]+", endpoint)
+        ):
+            return {"error": "Comment verification requires a single submission read."}
 
     # Endpoints are built by f-string interpolation of caller-supplied identifiers
     # (".../assignments/{assignment_id}/submissions/self"). A '?' or '#' inside an
@@ -659,9 +690,17 @@ async def make_canvas_request(
 
                     response.raise_for_status()
                     result = response.json()
-                    if _pagination is not None:
-                        _pagination["current"] = str(response.request.url)
-                        _pagination["next"] = response.links.get("next", {}).get("url")
+                    if _pagination is not None or _comment_check is not None:
+                        try:
+                            links = pagination_links(response)
+                        except PaginationError:
+                            log_data_access(method, endpoint, "error", "invalid pagination")
+                            return {"error": "Invalid pagination link: incomplete or ambiguous read"}
+                        if _pagination is not None:
+                            _pagination["current"] = str(response.request.url)
+                            _pagination["next"] = links.get("next")
+                        if _comment_check is not None and not links:
+                            _comment_check.verified = _matches_one_comment(result, _comment_check.expected)
 
                     # Apply anonymization if enabled and this endpoint contains student data
                     # Skip if explicitly requested (e.g., from paginated fetcher that will anonymize the full result)
@@ -893,6 +932,15 @@ async def fetch_all_paginated_results(
         if not next_url:
             break
         try:
+            # Accept query-only links and the exact root-relative request path.
+            # Keep opaque cursor bytes. Do not resolve a different path into this one.
+            if current and next_url.startswith(("/", "?")):
+                page = httpx.URL(current)
+                path = next_url.partition("?")[0]
+                expected_path = page.raw_path.partition(b"?")[0].decode("ascii")
+                if path.startswith("//") or "#" in next_url or path not in ("", expected_path):
+                    return {"error": "Invalid pagination link: origin or endpoint changed"}
+                next_url = str(page.copy_with(query=httpx.URL(next_url).query))
             next_identity = str(httpx.URL(next_url))
         except httpx.InvalidURL:
             return {"error": "Invalid pagination link"}

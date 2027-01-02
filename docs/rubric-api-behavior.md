@@ -76,24 +76,28 @@ criteria marked `ignore_for_scoring` from the score.
 | Current path | Request and checks |
 | --- | --- |
 | Python `grade_with_rubric` | Sends rubric assessment fields without `submission[posted_grade]`; requires an explicit true assignment flag and stops on a lookup error. |
-| Python `bulk_grade_submissions`, rubric branch | Same dependency and fail-closed precheck; dry runs do not write. A nonempty rubric assessment takes precedence over a supplied `grade`. |
+| Python `bulk_grade_submissions`, rubric branch | Checks settings and submission eligibility. Dry runs do not write. Supply exactly one grading method per target. |
 | TypeScript `gradeWithRubric` / rubric `bulkGrade` | Sends assessment fields without an explicit grade and requires an explicit true assignment flag before writing. A nonempty rubric assessment takes precedence over `grade`. |
 | Simple-grade branch in Python bulk / TypeScript | Sends `submission[posted_grade]`; this is an explicit grade write, still subject to Canvas authorization and grading rules. |
 
 Both Python and TypeScript verify rubric grading outcomes against Canvas's
 returned score and non-null grade. For a complete assessment with available
 rubric metadata, the expected score excludes `ignore_for_scoring` criteria.
-A matching existing score is valid; this verifies the outcome, not that a new
-change occurred or that the grade is visible to students.
+The general Python tools first require an ungraded, non-excused, submitted
+first attempt for every target. They hold existing scores, including zeros,
+and incomplete or ambiguous reads. Recheck any uncertain outcome in Canvas.
+A matching response alone cannot establish grade visibility or protect against
+concurrent changes.
 
-Missing metadata, partial assessments, missing grades/scores, or a score
-mismatch are reported as **unconfirmed** after the write. The assessment may
-already have been saved: check the submission before retrying. Python bulk
-reports these under failed submissions without counting them as graded;
-TypeScript throws an explanatory error, which `bulkGrade` counts as failed.
-Local sums shown in summaries or dry runs are raw rubric point totals, not
-necessarily gradebook scores. Canvas grade posting policies still govern
-student visibility.
+Python checks for complete rubric criteria before a write. TypeScript may
+discover missing criteria after a write. Missing grades or scores and score
+mismatches after dispatch leave the outcome **unconfirmed**. The assessment
+may already have been saved. Inspect the submission before any retry.
+Python previews exclude criteria marked `ignore_for_scoring`. The Python
+tools compare an independent GET with the expected score and the response.
+For an explicit overall comment they also check that its exact text appears
+once. Verify individual rubric comments separately. Canvas posting policies
+still govern student visibility.
 
 The tools do not automatically enable grading or add `posted_grade` to
 rubric writes. Permission and checkpoint restrictions remain Canvas's

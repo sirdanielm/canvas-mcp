@@ -377,3 +377,24 @@ async def test_transient_retries_are_bounded(monkeypatch):
         assert delays == [1, 2]
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("links", [
+    ['<?page=2>; rel="last NEXT", broken'],
+    ["<?page=2>; rel=next", "<?page=3>; rel=Next"],
+])
+async def test_mirror_rejects_ambiguous_assignment_pages(links: list[str]) -> None:
+    calls = []
+
+    def read(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        return httpx.Response(200, json=[{"id": 1}], headers=[("Link", v) for v in links])
+
+    client = GetClient("synthetic", transport=httpx.MockTransport(read))
+    try:
+        with pytest.raises(MirrorError, match="PAGINATION_LINK_INVALID"):
+            await client.read("core", "/assignments", True)
+        assert calls == ["GET"]
+    finally:
+        await client.close()

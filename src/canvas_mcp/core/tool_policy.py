@@ -57,7 +57,9 @@ class Effect(StrEnum):
 
 
 TOOL_EFFECTS: dict[str, Effect] = {
-    # --- READ (73) ---
+    # --- READ (76) ---
+    "list_course_media": Effect.READ,
+    "get_media_transcript": Effect.READ,
     "analyze_peer_review_quality": Effect.READ,
     "calculate_grade_scenarios": Effect.READ,
     "check_enrollment": Effect.READ,
@@ -123,6 +125,7 @@ TOOL_EFFECTS: dict[str, Effect] = {
     "list_peer_reviews": Effect.READ,
     "list_quizzes": Effect.READ,
     "list_planner_notes": Effect.READ,
+    "list_planner_items": Effect.READ,
     "list_rubrics": Effect.READ,
     "list_submissions": Effect.READ,
     "get_student_submission": Effect.READ,
@@ -178,6 +181,10 @@ TOOL_EFFECTS: dict[str, Effect] = {
     "apply_prepared_draft_assignment": Effect.CANVAS_WRITE,
     "apply_prepared_draft_module_item": Effect.CANVAS_WRITE,
     "inspect_prepared_draft_assignment": Effect.READ,
+    "inspect_quiz_drafts": Effect.READ,
+    "inspect_quiz_export": Effect.READ,
+    "create_quiz_verification_export": Effect.CANVAS_WRITE,
+    "create_unpublished_quiz_set": Effect.CANVAS_WRITE,
     "module_authoring_status": Effect.READ,
     "inspect_module_authoring": Effect.READ,
     "prepare_module_publication": Effect.READ,

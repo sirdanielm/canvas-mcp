@@ -101,6 +101,7 @@ Personal academic tracking uses Canvas "self" endpoints. Shared course-content t
 | `get_quiz_details` | One quiz's settings plus your own attempts used/remaining and kept score from the latest record (read-only; earlier history and New Quizzes details are limited) |
 | `list_calendar_events` | Calendar across courses, personal and group calendars: events and due dates |
 | `get_calendar_event` | One calendar event in full |
+| `list_planner_items` | Read your own deadlines, course to-dos and personal notes in the Canvas profile time zone or an explicit IANA zone. Report missing coverage. |
 | `list_planner_notes` | Your own planner notes (personal to-dos) in a date window |
 | `find_message_recipients` | Find instructors, TAs or classmates you can message in a course, with their user IDs (non-staff names pseudonymised while anonymization is on, and a name search then returns staff only) |
 
@@ -189,8 +190,8 @@ Course management, grading, and analytics. Requires instructor/TA role.
 | `update_rubric` | Safely replace rubric text/points while preserving every criterion/rating ID; two-step preview and confirmation |
 | `create_rubric_from_csv` | Create rubric(s) from a CSV string. Requires a `Rubric Name` column; imported rubrics are `Draft` and do **not** appear in `list_rubrics` |
 | `associate_rubric` | Associate existing rubric with an assignment |
-| `grade_with_rubric` | Grade single submission with rubric |
-| `bulk_grade_submissions` | Grade multiple submissions efficiently |
+| `grade_with_rubric` | Grade one verified ungraded first attempt with a complete rubric |
+| `bulk_grade_submissions` | Preview with `dry_run=true`. Hold graded, excused, missing, ambiguous or later attempts. Reconcile prior writes before retrying. |
 | `send_conversation` | Message students. **Always two calls, even for one recipient:** preview + confirmation token first, then confirm with identical arguments |
 | `send_bulk_messages_from_list` | Templated bulk messaging. **Two calls:** the first returns a preview + confirmation token and sends nothing; show the preview to the educator, then call again with the token and identical arguments. The token is single-use and dies if any argument changed |
 | `send_peer_review_inbox_messages` | Send direct Canvas Inbox messages about incomplete peer reviews; this is not Canvas's native reminder action. Requires `manage_grades` permission and uses **two calls** (preview + confirm) |
@@ -227,9 +228,9 @@ Content access tools available to all authenticated users.
 | Tool | Purpose |
 |------|---------|
 | `get_my_profile` | Who am I? Your own Canvas user ID, name, login ID |
-| `get_my_enrollments` | What am I enrolled in, and as what role? Needs no roster permission |
+| `get_my_enrollments` | Your courses, roles, terms, and course states. Use `include_concluded=true` for historical IDs. Canvas may display a personal nickname alongside an official name. |
 | `list_courses` | Enrolled courses (includes your own role in each) |
-| `get_course_details` | Course info and syllabus (includes your own role) |
+| `get_course_details` | Your role and course identity. For a teacher, `include_sections=true` adds IDs, section names, cross-list origins and aggregate counts without roster data. See the [local course history operator](course-history.md) for separate, explicitly scoped actions. |
 | `get_syllabus` | Full Syllabus tab content (text/html/both), complete by default; the optional `max_chars` cap is the only way it is cut, and a cut is marked `[truncated at N characters]`. Educators write it with `update_syllabus` |
 | `list_pages` | Course pages |
 | `get_page_content` | Read page content, complete |
@@ -696,6 +697,21 @@ Section-specific due settings and module completion requirements are unsupported
 Keep exact grade pushes and any Published-status changes behind their separate
 user gates. See [the full contract](draft-content-foundation.md).
 
+
+## Unpublished quiz authoring
+
+Use the [dedicated local quiz server](quiz-authoring-profile.md). Confirm the
+teacher, course and reviewed source. Call `inspect_quiz_drafts` for the exact
+unit and part (`common` or `review`). Use an authorized
+`create_unpublished_quiz_set` call only with that phase's fresh digest.
+Inspect again after staging, then select only the verified import. Recheck
+pending jobs by reading. Stop on mismatches and never resend uncertain writes.
+Count the draft as verified only after checking both unpublished flags and
+both active bank sample counts. This workflow does not start student attempts.
+
+For independent content inspection use `inspect_quiz_export`, followed by a
+separately enabled `create_quiz_verification_export` and a fresh read of
+`inspect_quiz_export`. Validate the downloaded contents against the source.
 
 ## Scoped module authoring
 

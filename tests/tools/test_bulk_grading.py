@@ -12,6 +12,7 @@ async def _call_tool(mcp, name: str, arguments: dict):
         return await client.call_tool_mcp(name, arguments)
 
 
+@pytest.mark.usefixtures("no_existing_grades")
 class TestBulkGradeSubmissions:
     """Test bulk grading tool in assignments module."""
 
@@ -22,8 +23,8 @@ class TestBulkGradeSubmissions:
 
     @pytest.fixture
     def mock_course_id(self):
-        with patch('canvas_mcp.tools.assignments.get_course_id', new_callable=AsyncMock) as mock:
-            mock.return_value = 12345
+        with patch('canvas_mcp.tools.assignments.resolve_numeric_course_id', new_callable=AsyncMock) as mock:
+            mock.return_value = ("12345", None)
             yield mock
 
     @pytest.fixture
@@ -90,6 +91,7 @@ class TestBulkGradeSubmissions:
         assert "empty" in result_text.lower() or "error" in result_text.lower()
 
 
+@pytest.mark.usefixtures("no_existing_grades")
 class TestGradeCommentsAreOptIn:
     """Issue #235: a grade must never carry a comment the caller did not supply.
 
@@ -103,9 +105,9 @@ class TestGradeCommentsAreOptIn:
     @pytest.fixture
     def mocks(self):
         with patch('canvas_mcp.tools.assignments.make_canvas_request', new_callable=AsyncMock) as req, \
-             patch('canvas_mcp.tools.assignments.get_course_id', new_callable=AsyncMock) as cid, \
+             patch('canvas_mcp.tools.assignments.resolve_numeric_course_id', new_callable=AsyncMock) as cid, \
              patch('canvas_mcp.tools.assignments.get_course_code', new_callable=AsyncMock) as code:
-            cid.return_value = 12345
+            cid.return_value = ("12345", None)
             code.return_value = "TEST101"
             req.return_value = {"name": "Essay 1", "use_rubric_for_grading": False}
             yield req

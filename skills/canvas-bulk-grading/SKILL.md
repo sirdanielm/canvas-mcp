@@ -34,7 +34,7 @@ get_rubric(course_identifier, rubric_id=rubric_id)
 
 Record the **criterion IDs** (often prefixed with underscore, e.g., `_8027`) and **rating IDs** from the rubric response. These are required for rubric-based grading.
 
-Use the assignment-associated rubric, verify `use_rubric_for_grading=true`, and use every real criterion ID, including criteria awarded zero points. A partial assessment may be dispatched before the result is reported unconfirmed; inspect Canvas before retrying. Single-criterion examples below assume that criterion is the complete assignment rubric.
+Use the assignment-associated rubric, verify `use_rubric_for_grading=true`, and use every real criterion ID, including criteria awarded zero points. The Python tools require a complete assessment and a verified ungraded, non-excused first submission. Resolve missing evidence and existing grades with the teacher. Check any uncertain write in Canvas before retrying. Single-criterion examples below assume that criterion is the complete assignment rubric.
 
 ### Step 2: List Submissions
 
@@ -186,7 +186,7 @@ The key insight: as submission count grows, sending grading logic to the server 
 ## Safety Rules
 
 1. **Validate substantive payloads.** Use `dry_run: true` for each new bulk payload; review it and reuse unchanged validation when still valid. Keep callbacks side-effect free and revalidate current targets before sending.
-2. **Verify the rubric before grading.** Confirm criterion IDs, point ranges, and rating IDs match the assignment rubric. Use every criterion, including zero scores. Partial assessments can be written and then reported unconfirmed; inspect Canvas before retrying.
+2. **Verify the rubric before grading.** Confirm criterion IDs, point ranges, and rating IDs match the assignment rubric. Use every criterion, including zero scores. Keep each rubric assessment separate from point-based grades. Check any uncertain write in Canvas before retrying.
 3. **Qualify changed integrations.** A new or materially changed adapter/installed scope may need a bounded canary under the same publication authority. Do not require live test writes before every unchanged batch. Read back actual approved deliveries.
 4. **Respect rate limits.** Use `max_concurrent: 5` and `rate_limit_delay: 1.0` (1 second between batches). Canvas rate limits are approximately 700 requests per 10 minutes.
 5. **Use actual instructor authority.** Retain required teacher acceptance of final academic results and authorization for exact publication effects. Reuse valid approval across unchanged approved rows/batches. Ask only for missing authority or a substantive change; do not repeat plan and payload approval as separate ceremonies.

@@ -1,14 +1,16 @@
 # Canvas MCP — Hosted HTTP Deployment Specification
 
-**Audience:** institutional teams (IT, learning technology, GRC/privacy) evaluating or standing up
-their own hosted instance of [canvas-mcp](https://github.com/vishalsachdev/canvas-mcp).
+> **Historical architecture reference.** This document describes an earlier
+> multi-user Azure design from [upstream Canvas MCP](https://github.com/vishalsachdev/canvas-mcp).
+> Its examples do not establish a current deployment or approval to connect.
+> The local single-user stdio server needs no Azure setup.
 
-**Status:** describes a pattern that has been running in production at a large public R1 since
-mid-2026. All identifiers below are placeholders — substitute your own.
-
-**Scope:** the multi-user **hosted HTTP** deployment. The default open-source product is the
-single-user **stdio** server (`canvas-mcp-server`, credentials from a local `.env`); that path needs
-none of this document. Read this only if you intend to run one server that many staff share.
+Before connecting to Canvas, confirm authorization with your institution and review
+[Instructure's API policy](https://www.instructure.com/policies/canvas-api-policy).
+Microsoft Entra authenticates a caller to the hosted server. Canvas authorization
+is a separate step. For a multi-user service, follow the
+[Canvas OAuth guidance](https://developerdocs.instructure.com/services/canvas/oauth2/file.oauth).
+Use synthetic records and mock responses for offline evaluation.
 
 **In this folder:**
 
@@ -184,7 +186,7 @@ with a signed approval link, and approval grants access without an app restart. 
 
 ---
 
-## 4. Deployment runbook (generic)
+## 4. Historical deployment runbook
 
 Placeholders: `<app-name>`, `<resource-group>`, `<registry-name>`, `<app-service-plan>`,
 `<subscription>`, `<hostname>` (e.g. `canvas-mcp.example.edu`), `<api-app-id>`, `<client-app-id>`.
@@ -199,9 +201,8 @@ Placeholders: `<app-name>`, `<resource-group>`, `<registry-name>`, `<app-service
   will).
 - A DNS name you control under an institutional domain, and the ability to create `CNAME` + `TXT`
   records.
-- Each user must be able to obtain a **Canvas API token**. At many institutions this is not
-  self-service from Canvas settings but a ticketed request — confirm early, it is a common rollout
-  blocker. Tokens also **expire**; see §7.3.
+- The historical design passed a caller's Canvas token with each request.
+  Use an institutionally approved Canvas OAuth flow for multi-user access.
 
 ### 4.2 Container image
 
@@ -312,6 +313,10 @@ Interim workaround: enable the registry admin user and store its credentials as 
 retire it — get an Owner to grant `AcrPull`, switch to MI pull, then disable the admin user.
 
 ### 4.8 Client configuration
+
+> **Historical example only.** This client passed a token through a headers file.
+> Do not use this example to onboard users or ask them for personal access tokens.
+> The Entra sign-in below does not obtain Canvas OAuth authorization.
 
 ```jsonc
 {

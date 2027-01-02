@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
+
+from ..core.pagination import PaginationError
+from ..core.pagination import pagination_links as parse_pagination_links
 
 MAX_SNAPSHOT_ASSIGNMENTS = 100
 SNAPSHOT_TIMEOUT_SECONDS = 120
@@ -18,54 +20,12 @@ class GradebookError(Exception):
     """Safe operational error: never include Canvas bodies or credentials."""
 
 
-# Parse each field before a relation-keyed mapping can discard duplicate links.
-# A comma can occur inside the target or a quoted parameter.
-_LINK_TARGET = re.compile(r"[ \t]*<([^<>\x00-\x20\x7f]+)>[ \t]*")
-_TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
-_LINK_PARAMETER = re.compile(
-    rf';[ \t]*({_TOKEN})[ \t]*=[ \t]*({_TOKEN}|"(?:[^"\\\r\n]|\\.)*")[ \t]*'
-)
-_RELATIONS = re.compile(r"[a-z][a-z0-9.-]*(?: +[a-z][a-z0-9.-]*)*", re.ASCII | re.IGNORECASE)
-
-
 def pagination_links(response: httpx.Response) -> dict[str, str]:
-    """Return unambiguous Canvas page directions or hold the entire read."""
-    links: dict[str, str] = {}
-    invalid = "Canvas pagination link is malformed or unsupported."
-    for field in response.headers.get_list("link"):
-        offset = 0
-        while True:
-            target = _LINK_TARGET.match(field, offset)
-            if not target:
-                raise GradebookError(invalid)
-            offset = target.end()
-            relations = None
-            while parameter := _LINK_PARAMETER.match(field, offset):
-                offset = parameter.end()
-                name, value = parameter.groups()
-                if name.lower() == "anchor":
-                    # A different link context cannot establish this page's successor.
-                    raise GradebookError(invalid)
-                if name.lower() == "rel":
-                    value = value.removeprefix('"').removesuffix('"')
-                    if relations is not None or not _RELATIONS.fullmatch(value):
-                        raise GradebookError(invalid)
-                    relations = value.lower().split()
-            if not relations:
-                raise GradebookError(invalid)
-            for relation in relations:
-                if relation == "previous":
-                    relation = "prev"
-                if relation in {"next", "prev"}:
-                    if relation in links:
-                        raise GradebookError("Canvas pagination direction is ambiguous.")
-                    links[relation] = target[1]
-            if offset == len(field):
-                break
-            if field[offset] != ",":
-                raise GradebookError(invalid)
-            offset += 1
-    return links
+    """Preserve the existing gradebook error contract for callers."""
+    try:
+        return parse_pagination_links(response)
+    except PaginationError as exc:
+        raise GradebookError(str(exc)) from None
 
 
 class GradebookClient:
