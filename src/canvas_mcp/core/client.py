@@ -15,6 +15,7 @@ import httpx
 from .anonymization import anonymize_response_data, scrub_identity
 from .credentials import get_request_credentials, is_http_request_active
 from .logging import log_debug, log_error, log_warning, sanitize_url
+from .pagination import PaginationError, pagination_links
 from .write_outcome import NO_WRITE_STATUSES, RequestFailure, WriteOutcome
 
 # Rate limit retry configuration
@@ -689,12 +690,17 @@ async def make_canvas_request(
 
                     response.raise_for_status()
                     result = response.json()
-                    if _pagination is not None:
-                        _pagination["current"] = str(response.request.url)
-                        _pagination["next"] = response.links.get("next", {}).get("url")
-
-                    if _comment_check is not None and "next" not in response.links:
-                        _comment_check.verified = _matches_one_comment(result, _comment_check.expected)
+                    if _pagination is not None or _comment_check is not None:
+                        try:
+                            links = pagination_links(response)
+                        except PaginationError:
+                            log_data_access(method, endpoint, "error", "invalid pagination")
+                            return {"error": "Invalid pagination link: incomplete or ambiguous read"}
+                        if _pagination is not None:
+                            _pagination["current"] = str(response.request.url)
+                            _pagination["next"] = links.get("next")
+                        if _comment_check is not None and not links:
+                            _comment_check.verified = _matches_one_comment(result, _comment_check.expected)
 
                     # Apply anonymization if enabled and this endpoint contains student data
                     # Skip if explicitly requested (e.g., from paginated fetcher that will anonymize the full result)
@@ -926,14 +932,13 @@ async def fetch_all_paginated_results(
         if not next_url:
             break
         try:
-            # Some Canvas collections (including bank questions) return a
-            # root-relative Link. Accept only the exact raw request path.
-            # Carry over the opaque query without taking an origin from it.
-            if current and next_url.startswith("/"):
+            # Accept query-only links and the exact root-relative request path.
+            # Keep opaque cursor bytes. Do not resolve a different path into this one.
+            if current and next_url.startswith(("/", "?")):
                 page = httpx.URL(current)
-                path, _, _ = next_url.partition("?")
-                if (path.startswith("//") or "#" in next_url
-                        or path != page.raw_path.partition(b"?")[0].decode("ascii")):
+                path = next_url.partition("?")[0]
+                expected_path = page.raw_path.partition(b"?")[0].decode("ascii")
+                if path.startswith("//") or "#" in next_url or path not in ("", expected_path):
                     return {"error": "Invalid pagination link: origin or endpoint changed"}
                 next_url = str(page.copy_with(query=httpx.URL(next_url).query))
             next_identity = str(httpx.URL(next_url))

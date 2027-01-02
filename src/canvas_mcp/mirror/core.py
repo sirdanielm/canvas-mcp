@@ -22,6 +22,8 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 
+from ..core.pagination import PaginationError, pagination_links
+
 ORIGIN = "https://fcps.instructure.com"
 COURSES = {
     "core": "363308",
@@ -202,9 +204,13 @@ class GetClient:
                 body = response.json()
             except ValueError as exc:
                 raise MirrorError("INVALID_JSON") from exc
-            next_url = response.links.get("next", {}).get("url")
+            try:
+                links = pagination_links(response)
+            except PaginationError:
+                raise MirrorError("PAGINATION_LINK_INVALID") from None
+            next_url = links.get("next")
             if not many:
-                if not isinstance(body, dict) or next_url:
+                if not isinstance(body, dict) or links:
                     raise MirrorError("OBJECT_SHAPE_INVALID")
                 return body
             if not isinstance(body, list) or any(not isinstance(x, dict) for x in body):
@@ -217,7 +223,10 @@ class GetClient:
             records.extend(body)
             if not next_url:
                 return records
-            url = urljoin(url, next_url)
+            try:
+                url = urljoin(url, next_url)
+            except ValueError:
+                raise MirrorError("PAGINATION_LINK_INVALID") from None
             params = None
         raise MirrorError("PAGINATION_LIMIT")
 
